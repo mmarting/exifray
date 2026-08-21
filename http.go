@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/proxy"
 	"golang.org/x/time/rate"
 )
 
@@ -35,7 +37,7 @@ func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // utlsDialTLS returns a dial function that performs a TLS handshake using
 // uTLS with Chrome's fingerprint. When forceH1 is true, only http/1.1 is
 // offered in ALPN (used for h1 fallback).
-func utlsDialTLS(tcpDial func(ctx context.Context, network, addr string) (net.Conn, error), forceH1 bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func utlsDialTLS(tcpDial func(ctx context.Context, network, addr string) (net.Conn, error), forceH1, insecure bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		tcpConn, err := tcpDial(ctx, network, addr)
 		if err != nil {
@@ -48,7 +50,8 @@ func utlsDialTLS(tcpDial func(ctx context.Context, network, addr string) (net.Co
 		}
 
 		config := &utls.Config{
-			ServerName: host,
+			ServerName:         host,
+			InsecureSkipVerify: insecure,
 		}
 		if forceH1 {
 			config.NextProtos = []string{"http/1.1"}
@@ -74,8 +77,15 @@ func newHTTPClient(cfg *Config) *http.Client {
 	tcpDial := dialer.DialContext
 	var useHTTPProxy bool
 
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.Insecure {
+		// Required to route through an intercepting proxy such as Burp or
+		// mitmproxy, whose certificate will not chain to a public root.
+		tlsConfig.InsecureSkipVerify = true
+	}
+
 	h1Transport := &http.Transport{
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSClientConfig:     tlsConfig,
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 20,
 		IdleConnTimeout:     90 * time.Second,
@@ -85,19 +95,42 @@ func newHTTPClient(cfg *Config) *http.Client {
 	if cfg.Proxy != "" {
 		proxyURL, err := url.Parse(cfg.Proxy)
 		if err == nil {
-			useHTTPProxy = true
-			h1Transport.Proxy = http.ProxyURL(proxyURL)
+			if strings.HasPrefix(strings.ToLower(proxyURL.Scheme), "socks5") {
+				// A SOCKS5 proxy only carries TCP, so the TLS handshake still
+				// happens here. Dialling through it directly — rather than
+				// handing it to Transport.Proxy — keeps the uTLS Chrome
+				// fingerprint and HTTP/2, both of which are otherwise lost
+				// the moment a proxy is configured.
+				if socksDialer, derr := proxy.FromURL(proxyURL, dialer); derr == nil {
+					if ctxDialer, ok := socksDialer.(proxy.ContextDialer); ok {
+						tcpDial = ctxDialer.DialContext
+					} else {
+						tcpDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+							return socksDialer.Dial(network, addr)
+						}
+					}
+				} else {
+					useHTTPProxy = true
+					h1Transport.Proxy = http.ProxyURL(proxyURL)
+				}
+			} else {
+				// An HTTP proxy needs CONNECT, which Go performs itself; the
+				// custom TLS dialer is bypassed in that path, so the browser
+				// fingerprint is not available here.
+				useHTTPProxy = true
+				h1Transport.Proxy = http.ProxyURL(proxyURL)
+			}
 		}
 	}
 
 	h1Transport.DialContext = tcpDial
-	h1Transport.DialTLSContext = utlsDialTLS(tcpDial, true) // h1-only ALPN for fallback
+	h1Transport.DialTLSContext = utlsDialTLS(tcpDial, true, cfg.Insecure) // h1-only ALPN for fallback
 
 	var transport http.RoundTripper
 	if useHTTPProxy {
 		transport = h1Transport
 	} else {
-		h2DialTLS := utlsDialTLS(tcpDial, false)
+		h2DialTLS := utlsDialTLS(tcpDial, false, cfg.Insecure)
 		h2Transport := &http2.Transport{
 			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 				return h2DialTLS(ctx, network, addr)

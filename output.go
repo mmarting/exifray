@@ -9,7 +9,7 @@ import (
 )
 
 // outputResults handles text or JSON output to stdout/file.
-func outputResults(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding) {
+func outputResults(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding, intel *Intel, warn *ScanWarnings) {
 	analyzed := 0
 	for _, m := range metadata {
 		if m.Error == "" {
@@ -18,7 +18,12 @@ func outputResults(cfg *Config, domain string, sourceResults []SourceResult, uni
 	}
 
 	if cfg.JSON {
-		outputJSON(cfg, domain, sourceResults, uniqueURLs, metadata, findings, analyzed)
+		// With --stream the NDJSON records already went to stdout as they
+		// completed; printing the summary document after them would put two
+		// formats on one stream. The full document still reaches --output.
+		if !cfg.Stream {
+			outputJSON(cfg, domain, sourceResults, uniqueURLs, metadata, findings, intel, warn, analyzed)
+		}
 		return
 	}
 
@@ -38,11 +43,16 @@ func outputResults(cfg *Config, domain string, sourceResults []SourceResult, uni
 		printFindings(findings, cfg.ShowURLs)
 	}
 
+	if intel != nil {
+		printIntel(intel)
+	}
+	printWarnings(warn)
+
 	categoryCounts := countCategories(uniqueFindings)
 	printSummary(analyzed, len(uniqueURLs), len(uniqueFindings), categoryCounts)
 }
 
-func outputJSON(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding, analyzed int) {
+func outputJSON(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding, intel *Intel, warn *ScanWarnings, analyzed int) {
 	sourceCounts := make(map[string]int)
 	for _, sr := range sourceResults {
 		sourceCounts[sr.Name] = sr.Count
@@ -71,6 +81,8 @@ func outputJSON(cfg *Config, domain string, sourceResults []SourceResult, unique
 		Findings:       findings,
 		Metadata:       metaWithData,
 		Sources:        sourceCounts,
+		Intel:          intel,
+		Warnings:       warn,
 	}
 
 	enc := json.NewEncoder(os.Stdout)
@@ -117,7 +129,7 @@ func countCategories(findings []Finding) map[FindingCategory]int {
 }
 
 // outputToFile handles writing to --output file if specified.
-func outputToFile(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding) error {
+func outputToFile(cfg *Config, domain string, sourceResults []SourceResult, uniqueURLs []string, metadata []MetadataResult, findings []Finding, intel *Intel, warn *ScanWarnings) error {
 	if cfg.Output == "" {
 		return nil
 	}
@@ -156,6 +168,8 @@ func outputToFile(cfg *Config, domain string, sourceResults []SourceResult, uniq
 		Findings:       findings,
 		Metadata:       metaWithData,
 		Sources:        sourceCounts,
+		Intel:          intel,
+		Warnings:       warn,
 	}
 
 	data, err := json.MarshalIndent(output, "", "  ")

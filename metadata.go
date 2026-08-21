@@ -21,17 +21,31 @@ import (
 const maxFileSize = 50 * 1024 * 1024 // 50MB
 
 // extractMetadata fetches a URL with retry logic for transient errors.
-func extractMetadata(url string, client *http.Client, timeout time.Duration, maxRetries int, retryDelay time.Duration) MetadataResult {
+func extractMetadata(ctx context.Context, f *Fetcher, url string) MetadataResult {
+	if cached, ok := f.cache.Get(url); ok {
+		return cached
+	}
+
 	var result MetadataResult
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		result = extractMetadataOnce(url, client, timeout)
+	for attempt := 0; attempt <= f.cfg.MaxRetries; attempt++ {
+		result = extractMetadataOnce(ctx, f, url)
 		if result.Error == "" || !isRetryableError(result.Error) {
+			f.cache.Put(result)
 			return result
 		}
-		if attempt < maxRetries {
-			time.Sleep(retryDelay * time.Duration(attempt+1))
+		if attempt < f.cfg.MaxRetries {
+			wait := f.cfg.RetryDelay * time.Duration(attempt+1)
+			if result.retryAfter > wait {
+				wait = result.retryAfter
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return result
+			}
 		}
 	}
+	f.cache.Put(result)
 	return result
 }
 
@@ -44,94 +58,297 @@ func isRetryableError(errStr string) bool {
 		strings.Contains(errStr, "request canceled") ||
 		strings.Contains(errStr, "connection reset") ||
 		strings.Contains(errStr, "HTTP 429") ||
-		strings.Contains(errStr, "HTTP 502") ||
 		strings.Contains(errStr, "HTTP 503") ||
 		strings.Contains(errStr, "HTTP 504")
 }
 
+// isProviderThrottle reports that the provider is rate-limiting us.
+//
+// Retrying after two seconds does not lift an hourly quota, and the three
+// attempts only spend the budget faster. The useful response is to say which
+// source was throttled and, where one exists, that a free key raises the
+// limit.
+func isProviderThrottle(errStr string) bool {
+	return strings.Contains(errStr, "HTTP 429") ||
+		strings.Contains(errStr, "rate limited")
+}
+
+// isDownstreamOutage reports a server-side failure that retrying will not fix
+// within a scan.
+//
+// 502 and 522 were being retried three times with backoff. crt.sh has answered
+// 502 to every request — including its own front page — for as long as this
+// has been tested, so each scan spent six seconds and printed an alarming red
+// error to learn something that was already known. A gateway error means the
+// service is down, not that we asked too fast.
+func isDownstreamOutage(errStr string) bool {
+	return strings.Contains(errStr, "HTTP 502") ||
+		strings.Contains(errStr, "HTTP 521") ||
+		strings.Contains(errStr, "HTTP 522") ||
+		strings.Contains(errStr, "HTTP 523") ||
+		strings.Contains(errStr, "HTTP 524")
+}
+
+// rangeStrategy says where in a file its metadata lives, which decides how
+// little of it has to be transferred.
+type rangeStrategy int
+
+const (
+	rangeNone rangeStrategy = iota
+	rangeHead               // EXIF, PNG text chunks, ID3v2, MP4 header atoms
+	rangeTail               // PDF trailer and, usually, the /Info object
+	rangeZip                // OOXML and ODF: central directory lives at the end
+)
+
+const (
+	headProbeBytes = 192 * 1024
+	tailProbeBytes = 256 * 1024
+	zipTailBytes   = 320 * 1024
+)
+
+func strategyFor(ext string) rangeStrategy {
+	switch ext {
+	case ".jpg", ".jpeg", ".tiff", ".tif", ".png", ".gif", ".webp", ".bmp", ".mp3", ".mp4", ".mov", ".m4v", ".heic", ".heif":
+		return rangeHead
+	case ".pdf":
+		return rangeTail
+	case ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".odt", ".ods", ".odp", ".epub":
+		return rangeZip
+	}
+	return rangeNone
+}
+
 // extractMetadataOnce fetches a URL and extracts metadata based on file type.
-func extractMetadataOnce(url string, client *http.Client, timeout time.Duration) MetadataResult {
+func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) MetadataResult {
 	result := MetadataResult{
-		URL:    url,
+		URL:    rawURL,
 		Fields: make(map[string]string),
 	}
 
-	ext := strings.ToLower(path.Ext(urlPath(url)))
+	ext := strings.ToLower(path.Ext(urlPath(rawURL)))
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	if f.cfg.RangeFetch {
+		if done := rangedExtract(ctx, f, rawURL, ext, &result); done {
+			return result
+		}
+	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
+	res, err := f.fetchWithFallback(ctx, rawURL, 0, 0)
+	if err != nil && (res == nil || len(res.data) == 0) {
 		result.Error = err.Error()
+		if res != nil {
+			result.retryAfter = res.retryAfter
+		}
 		return result
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		result.Error = err.Error()
+	if res.status != http.StatusOK && res.status != http.StatusPartialContent {
+		result.Error = fmt.Sprintf("HTTP %d", res.status)
 		return result
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		result.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		return result
-	}
-
-	// Extract interesting HTTP headers
-	extractHTTPHeaders(resp.Header, &result)
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFileSize))
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
-
-	if len(data) == 0 {
+	if len(res.data) == 0 {
 		result.Error = "empty response"
 		return result
 	}
 
+	extractHTTPHeaders(res.header, &result)
+	result.Archived = res.archived
+	dispatchExtractor(ext, res.data, &result)
+	finishResult(&result)
+	return result
+}
+
+// rangedExtract tries to satisfy a file from a byte range instead of a whole
+// download, and reports whether it succeeded. Metadata is a few kilobytes; the
+// whole-file download is what caps a realistic scan at a few thousand files.
+//
+// Each strategy costs one request in the common case. A server that ignores
+// the Range header answers 200 with the whole object, which is simply parsed
+// as normal, so nothing is lost against a range-unaware origin.
+func rangedExtract(ctx context.Context, f *Fetcher, rawURL, ext string, result *MetadataResult) bool {
+	switch strategyFor(ext) {
+	case rangeHead:
+		// EXIF, PNG text chunks, ID3v2 and MP4 header atoms are all near the
+		// front of the file.
+		res, err := f.get(ctx, rawURL, 0, headProbeBytes)
+		if err != nil || len(res.data) == 0 {
+			return false
+		}
+		extractHTTPHeaders(res.header, result)
+		dispatchExtractor(ext, res.data, result)
+		finishResult(result)
+		if !res.partial {
+			// The whole file arrived, so this is the complete answer either way.
+			return true
+		}
+		// Nothing in the head: fall back to the whole file rather than
+		// reporting a false negative.
+		return len(result.Fields) > countHTTPFields(result)
+
+	case rangeTail:
+		// A PDF's trailer, and usually its /Info object, sit at the end. A
+		// suffix range reads them without first learning the file's size.
+		res, err := f.get(ctx, rawURL, -tailProbeBytes, 0)
+		if err != nil || len(res.data) == 0 {
+			return false
+		}
+		extractHTTPHeaders(res.header, result)
+		dispatchExtractor(ext, res.data, result)
+		finishResult(result)
+		if !res.partial {
+			return true
+		}
+		return len(result.Fields) > countHTTPFields(result)
+
+	case rangeZip:
+		return zipRangedExtract(ctx, f, rawURL, ext, result)
+	}
+	return false
+}
+
+// zipRangedExtract reads only the container entries that hold metadata, by
+// presenting the remote file to archive/zip through byte-range requests. A
+// 40MB deck becomes a handful of small reads.
+func zipRangedExtract(ctx context.Context, f *Fetcher, rawURL, ext string, result *MetadataResult) bool {
+	// One suffix read gets the end-of-central-directory record and, from
+	// Content-Range, the total size the zip reader needs.
+	res, err := f.get(ctx, rawURL, -zipTailBytes, 0)
+	if err != nil || len(res.data) == 0 {
+		return false
+	}
+	extractHTTPHeaders(res.header, result)
+
+	if !res.partial {
+		// Whole file in hand already.
+		dispatchExtractor(ext, res.data, result)
+		finishResult(result)
+		return true
+	}
+	if res.totalSize <= int64(len(res.data)) {
+		return false
+	}
+
+	ra := &httpReaderAt{ctx: ctx, f: f, url: rawURL, size: res.totalSize, blocks: map[int64][]byte{}}
+	ra.seedTail(res.data)
+
+	zr, err := zip.NewReader(ra, res.totalSize)
+	if err != nil {
+		return false
+	}
 	switch ext {
-	case ".jpg", ".jpeg":
-		extractEXIF(data, &result)
-	case ".tiff", ".tif":
-		extractEXIF(data, &result)
-	case ".png":
-		extractPNG(data, &result)
-	case ".gif":
-		extractGIF(data, &result)
-	case ".webp":
-		extractWebP(data, &result)
-	case ".pdf":
-		extractPDF(data, &result)
-	case ".docx":
-		extractOOXML(data, &result)
-	case ".xlsx":
-		extractOOXML(data, &result)
-	case ".pptx":
-		extractOOXML(data, &result)
 	case ".odt", ".ods", ".odp":
-		extractODF(data, &result)
-	case ".svg":
-		extractSVG(data, &result)
-	case ".mp3":
-		extractMP3(data, &result)
-	case ".doc", ".xls", ".ppt":
-		extractOLE(data, &result)
+		extractODFZip(zr, result)
 	default:
-		extractEXIF(data, &result)
+		extractOOXMLZip(zr, result)
+	}
+	finishResult(result)
+	return len(result.Fields) > countHTTPFields(result)
+}
+
+func countHTTPFields(result *MetadataResult) int {
+	n := 0
+	for k := range result.Fields {
+		if strings.HasPrefix(k, "HTTP") {
+			n++
+		}
+	}
+	return n
+}
+
+// dispatchExtractor routes a buffer to the parser for its file type.
+//
+// The extension is a hint, not an answer: it is absent on a resizing endpoint
+// and wrong whenever a server hands back an error page under a .pdf name. When
+// it does not name a format we handle, the leading bytes decide.
+func dispatchExtractor(ext string, data []byte, result *MetadataResult) {
+	if sniffed := sniffFormat(data); sniffed != "" && sniffed != ext {
+		if !knownExtension(ext) {
+			ext = sniffed
+		} else if mismatchedFormat(ext, sniffed) {
+			setIfFound(result, "FormatMismatch", "named "+ext+" but content is "+sniffed)
+			ext = sniffed
+		}
+	}
+
+	switch ext {
+	case ".jpg", ".jpeg", ".tiff", ".tif":
+		extractEXIF(data, result)
+	case ".png":
+		extractPNG(data, result)
+		extractPNGExif(data, result)
+	case ".gif":
+		extractGIF(data, result)
+	case ".webp":
+		extractWebP(data, result)
+	case ".pdf":
+		extractPDF(data, result)
+	case ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".dotx", ".xltx", ".potx":
+		extractOOXML(data, result)
+	case ".odt", ".ods", ".odp", ".odg", ".odf":
+		extractODF(data, result)
+	case ".svg":
+		extractSVG(data, result)
+	case ".mp3":
+		extractMP3(data, result)
+	case ".doc", ".xls", ".ppt", ".msg":
+		extractOLE(data, result)
+	case ".mp4", ".mov", ".m4v", ".m4a", ".heic", ".heif", ".3gp":
+		extractMP4(data, result)
+	case ".exe", ".dll", ".sys", ".ocx":
+		extractPE(data, result)
+	case ".rtf":
+		extractRTF(data, result)
+	case ".eml":
+		extractEML(data, result)
+	default:
+		extractEXIF(data, result)
 	}
 
 	// Try XMP on any file type — XMP can be embedded in many formats
-	extractXMP(data, &result)
+	extractXMP(data, result)
 
-	// Clean all extracted values
-	cleanFields(&result)
+	// IPTC and the manufacturer block sit outside the tags the EXIF decoder
+	// returns, and a scrubber that strips GPS usually leaves both.
+	extractIPTC(data, result)
+	extractMakerNotes(data, result)
 
-	return result
+	// Identifiers that persist across saves, and signed content credentials.
+	extractProvenance(data, result)
+	extractC2PA(data, result)
+
+	// A supplied image's photographer is not a member of staff.
+	detectStockImage(result)
+}
+
+// knownExtension reports whether the name already identifies a format with a
+// parser behind it.
+func knownExtension(ext string) bool {
+	switch ext {
+	case ".jpg", ".jpeg", ".tiff", ".tif", ".png", ".gif", ".webp", ".bmp",
+		".pdf", ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm",
+		".odt", ".ods", ".odp", ".svg", ".mp3", ".doc", ".xls", ".ppt",
+		".msg", ".mp4", ".mov", ".m4v", ".heic", ".exe", ".dll", ".rtf", ".eml":
+		return true
+	}
+	return false
+}
+
+// mismatchedFormat reports a name and a content type that disagree in a way
+// worth recording: a .pdf that is really HTML is an error page, and a .jpg
+// that is really a PDF is worth a second look.
+func mismatchedFormat(named, sniffed string) bool {
+	equivalent := map[string]string{".jpeg": ".jpg", ".tif": ".tiff", ".docm": ".docx", ".xlsm": ".xlsx"}
+	if e, ok := equivalent[named]; ok {
+		named = e
+	}
+	if e, ok := equivalent[sniffed]; ok {
+		sniffed = e
+	}
+	return named != sniffed
+}
+
+// finishResult normalises the collected fields.
+func finishResult(result *MetadataResult) {
+	cleanFields(result)
 }
 
 // extractHTTPHeaders captures metadata-relevant HTTP response headers.
@@ -219,6 +436,40 @@ func extractEXIF(data []byte, result *MetadataResult) {
 		result.Fields["GPSLatitude"] = fmt.Sprintf("%.6f", lat)
 		result.Fields["GPSLongitude"] = fmt.Sprintf("%.6f", lon)
 	}
+
+	// The embedded thumbnail is not always regenerated when the main image is
+	// edited, so it can still show what a later crop removed.
+	if thumb, terr := x.JpegThumbnail(); terr == nil && len(thumb) > 0 {
+		imgW, imgH := exifDimensions(x, data)
+		recordThumbnail(thumb, imgW, imgH, result)
+	}
+}
+
+// exifDimensions reports the full image's pixel dimensions, preferring the
+// EXIF tags and falling back to the JPEG frame header.
+func exifDimensions(x *exif.Exif, data []byte) (int, int) {
+	read := func(name string) int {
+		t, err := x.Get(exif.FieldName(name))
+		if err != nil {
+			return 0
+		}
+		v, err := t.Int(0)
+		if err != nil {
+			return 0
+		}
+		return v
+	}
+	w := read("PixelXDimension")
+	h := read("PixelYDimension")
+	if w == 0 || h == 0 {
+		w, h = read("ImageWidth"), read("ImageLength")
+	}
+	if w == 0 || h == 0 {
+		if jw, jh, ok := jpegSize(data); ok {
+			w, h = jw, jh
+		}
+	}
+	return w, h
 }
 
 // extractPNG extracts text chunks from PNG files.
@@ -257,6 +508,7 @@ func extractPNG(data []byte, result *MetadataResult) {
 			nullIdx := bytes.IndexByte(chunkData, 0)
 			if nullIdx > 0 && nullIdx+3 < len(chunkData) {
 				key := string(chunkData[:nullIdx])
+				compressed := chunkData[nullIdx+1] == 1
 				rest := chunkData[nullIdx+3:] // skip null, compression flag, method
 				// Find language tag end
 				langEnd := bytes.IndexByte(rest, 0)
@@ -265,11 +517,31 @@ func extractPNG(data []byte, result *MetadataResult) {
 					// Find translated keyword end
 					tkEnd := bytes.IndexByte(rest, 0)
 					if tkEnd >= 0 && tkEnd+1 < len(rest) {
-						val := string(rest[tkEnd+1:])
+						payload := rest[tkEnd+1:]
+						// The compression flag was previously ignored, which
+						// silently skipped the large XMP packets that are the
+						// main reason to read iTXt at all.
+						if compressed {
+							payload = flateDecode(payload)
+						}
+						val := string(payload)
 						if key != "" && val != "" {
 							result.Fields[key] = val
+							extractXMP(payload, result)
 						}
 					}
+				}
+			}
+		case "zTXt":
+			// zTXt: keyword\0 compression_method compressed_text.
+			// Documented as supported but never actually implemented.
+			nullIdx := bytes.IndexByte(chunkData, 0)
+			if nullIdx > 0 && nullIdx+2 <= len(chunkData) {
+				key := string(chunkData[:nullIdx])
+				payload := flateDecode(chunkData[nullIdx+2:])
+				if key != "" && len(payload) > 0 {
+					result.Fields[key] = string(payload)
+					extractXMP(payload, result)
 				}
 			}
 		case "IEND":
@@ -280,82 +552,23 @@ func extractPNG(data []byte, result *MetadataResult) {
 	}
 }
 
-// extractPDF extracts metadata from the /Info dictionary.
-func extractPDF(data []byte, result *MetadataResult) {
-	content := string(data)
-
-	keys := []string{"Author", "Creator", "Producer", "Title", "Subject", "CreationDate", "ModDate", "Keywords"}
-	for _, key := range keys {
-		val := pdfExtractField(content, key)
-		if val != "" {
-			result.Fields[key] = val
-		}
-	}
-}
-
-func pdfExtractField(content, key string) string {
-	// Look for /Key (value) or /Key <hex>
-	search := "/" + key
-	idx := strings.Index(content, search)
-	if idx == -1 {
-		return ""
-	}
-
-	rest := content[idx+len(search):]
-	rest = strings.TrimLeft(rest, " \t\r\n")
-
-	if len(rest) == 0 {
-		return ""
-	}
-
-	if rest[0] == '(' {
-		// Parenthesized string
-		depth := 0
-		var result []byte
-		for i := 0; i < len(rest); i++ {
-			ch := rest[i]
-			if ch == '(' {
-				if depth > 0 {
-					result = append(result, ch)
-				}
-				depth++
-			} else if ch == ')' {
-				depth--
-				if depth == 0 {
-					return string(result)
-				}
-				result = append(result, ch)
-			} else if ch == '\\' && i+1 < len(rest) {
-				i++
-				result = append(result, rest[i])
-			} else {
-				if depth > 0 {
-					result = append(result, ch)
-				}
-			}
-		}
-	} else if rest[0] == '<' && (len(rest) < 2 || rest[1] != '<') {
-		// Hex string
-		end := strings.IndexByte(rest, '>')
-		if end > 1 {
-			hex := rest[1:end]
-			return decodeHexString(hex)
-		}
-	}
-
-	return ""
-}
-
 func decodeHexString(hexStr string) string {
 	hexStr = strings.ReplaceAll(hexStr, " ", "")
 	hexStr = strings.ReplaceAll(hexStr, "\n", "")
 	hexStr = strings.ReplaceAll(hexStr, "\r", "")
 
-	var raw []byte
+	// An odd-length hex string is padded with a trailing zero per the spec.
+	if len(hexStr)%2 == 1 {
+		hexStr += "0"
+	}
+	raw := make([]byte, 0, len(hexStr)/2)
 	for i := 0; i+1 < len(hexStr); i += 2 {
-		var b byte
-		fmt.Sscanf(hexStr[i:i+2], "%02x", &b)
-		raw = append(raw, b)
+		hi, ok1 := hexNibble(hexStr[i])
+		lo, ok2 := hexNibble(hexStr[i+1])
+		if !ok1 || !ok2 {
+			continue
+		}
+		raw = append(raw, hi<<4|lo)
 	}
 
 	return decodeBytes(raw)
@@ -371,14 +584,39 @@ func decodeBytes(raw []byte) string {
 		// UTF-16LE
 		return decodeUTF16LE(raw[2:])
 	}
-	// Strip null bytes, assume Latin-1/UTF-8
+	// Strip null bytes, then decide between UTF-8 and single-byte encoding.
 	var clean []byte
 	for _, b := range raw {
 		if b != 0 {
 			clean = append(clean, b)
 		}
 	}
-	return string(clean)
+	if utf8.Valid(clean) {
+		return string(clean)
+	}
+	// Not valid UTF-8, so it is a single-byte encoding — PDFDocEncoding and
+	// Latin-1 agree on the printable range that matters here (© ± é and so
+	// on). Widening each byte to the matching rune keeps those characters
+	// instead of letting cleanString drop them as invalid UTF-8.
+	var b strings.Builder
+	b.Grow(len(clean) * 2)
+	for _, c := range clean {
+		b.WriteRune(rune(c))
+	}
+	return b.String()
+}
+
+// hexNibble converts a single hex digit.
+func hexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
 
 func decodeUTF16BE(data []byte) string {
@@ -411,13 +649,45 @@ func extractOOXML(data []byte, result *MetadataResult) {
 	if err != nil {
 		return
 	}
+	extractOOXMLZip(r, result)
+}
 
+// extractOOXMLZip reads the parts of an OOXML package that carry metadata.
+//
+// core.xml and app.xml are only the beginning. The rest of the package is
+// where the material an operator actually wants lives: the review chain in
+// comments and tracked changes, links to internal file servers, the template
+// the document was built from, and the printer it was last set up for.
+func extractOOXMLZip(r *zip.Reader, result *MetadataResult) {
 	for _, f := range r.File {
-		switch f.Name {
-		case "docProps/core.xml":
+		name := f.Name
+		switch {
+		case name == "docProps/core.xml":
 			extractOOXMLCore(f, result)
-		case "docProps/app.xml":
+		case name == "docProps/app.xml":
 			extractOOXMLApp(f, result)
+		case name == "docProps/custom.xml":
+			extractOOXMLCustom(f, result)
+		case name == "word/comments.xml", name == "ppt/comments.xml",
+			strings.HasPrefix(name, "xl/comments"), strings.HasPrefix(name, "ppt/comments/"):
+			extractOOXMLComments(f, result)
+		case name == "word/document.xml":
+			extractOOXMLRevisions(f, result)
+		case name == "word/settings.xml":
+			extractOOXMLSettings(f, result)
+			extractRSIDs(f, result)
+		case strings.HasPrefix(name, "xl/externalLinks/") && strings.HasSuffix(name, ".xml"):
+			extractOOXMLExternalLinks(f, result)
+		case name == "xl/connections.xml":
+			extractConnections(f, result)
+		case strings.HasPrefix(name, "ppt/notesSlides/") && strings.HasSuffix(name, ".xml"):
+			extractSpeakerNotes(f, result)
+		case strings.HasSuffix(name, ".rels"):
+			extractOOXMLRels(f, result)
+		case strings.HasPrefix(name, "xl/printerSettings/"), strings.HasPrefix(name, "word/printerSettings/"):
+			extractPrinterSettings(f, result)
+		case strings.HasSuffix(name, "vbaProject.bin"):
+			setIfFound(result, "HasMacros", "yes")
 		}
 	}
 }
@@ -498,31 +768,36 @@ func extractODF(data []byte, result *MetadataResult) {
 	if err != nil {
 		return
 	}
+	extractODFZip(r, result)
+}
 
+func extractODFZip(r *zip.Reader, result *MetadataResult) {
 	for _, f := range r.File {
-		if f.Name == "meta.xml" {
-			rc, err := f.Open()
-			if err != nil {
-				return
-			}
-			defer rc.Close()
-
-			metaData, err := io.ReadAll(io.LimitReader(rc, 1*1024*1024))
-			if err != nil {
-				return
-			}
-
-			content := string(metaData)
-			setIfFound(result, "Creator", xmlExtract(content, "meta:initial-creator"))
-			setIfFound(result, "Title", xmlExtract(content, "dc:title"))
-			setIfFound(result, "Subject", xmlExtract(content, "dc:subject"))
-			setIfFound(result, "Description", xmlExtract(content, "dc:description"))
-			setIfFound(result, "Generator", xmlExtract(content, "meta:generator"))
-			setIfFound(result, "CreationDate", xmlExtract(content, "meta:creation-date"))
-			setIfFound(result, "Date", xmlExtract(content, "dc:date"))
-			setIfFound(result, "Language", xmlExtract(content, "dc:language"))
+		if f.Name != "meta.xml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
 			return
 		}
+		metaData, err := io.ReadAll(io.LimitReader(rc, 4*1024*1024))
+		rc.Close()
+		if err != nil {
+			return
+		}
+
+		content := string(metaData)
+		setIfFound(result, "Creator", xmlExtract(content, "meta:initial-creator"))
+		setIfFound(result, "LastModifiedBy", xmlExtract(content, "dc:creator"))
+		setIfFound(result, "Title", xmlExtract(content, "dc:title"))
+		setIfFound(result, "Subject", xmlExtract(content, "dc:subject"))
+		setIfFound(result, "Description", xmlExtract(content, "dc:description"))
+		setIfFound(result, "Generator", xmlExtract(content, "meta:generator"))
+		setIfFound(result, "CreationDate", xmlExtract(content, "meta:creation-date"))
+		setIfFound(result, "Date", xmlExtract(content, "dc:date"))
+		setIfFound(result, "Language", xmlExtract(content, "dc:language"))
+		setIfFound(result, "EditingCycles", xmlExtract(content, "meta:editing-cycles"))
+		return
 	}
 }
 
@@ -686,80 +961,20 @@ func decodeID3Text(data []byte) string {
 	}
 }
 
-// extractOLE attempts to extract metadata from legacy Office files (.doc, .xls, .ppt).
-// OLE2 compound documents store metadata in property set streams.
+// extractOLE reads legacy Office files (.doc, .xls, .ppt, .msg), which are
+// OLE2 compound documents.
 func extractOLE(data []byte, result *MetadataResult) {
 	// Check OLE2 magic number
 	if len(data) < 512 || !bytes.Equal(data[:8], []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}) {
 		return
 	}
 
-	// Extract UTF-16LE strings from the binary — OLE stores metadata as UTF-16LE
-	// Search for DocumentSummaryInformation and SummaryInformation property sets
+	// Parse the property sets properly first; fall back to the string scan
+	// only for files whose directory structure will not read.
+	if extractOLEPropertySets(data, result) {
+		return
+	}
 	extractOLEStrings(data, result)
-}
-
-// extractOLEStrings scans OLE binary for readable UTF-16LE metadata strings.
-func extractOLEStrings(data []byte, result *MetadataResult) {
-	// Known property markers in SummaryInformation stream
-	// We look for UTF-16LE encoded strings following known patterns
-	content := string(data)
-
-	// Application name
-	appMarkers := []string{"Microsoft Word", "Microsoft Excel", "Microsoft PowerPoint", "Microsoft Office"}
-	for _, marker := range appMarkers {
-		if idx := strings.Index(content, marker); idx != -1 {
-			end := idx + len(marker)
-			for end < len(content) && end < idx+100 && data[end] != 0 {
-				end++
-			}
-			setIfFound(result, "Application", content[idx:end])
-			break
-		}
-	}
-
-	// Try to find UTF-16LE encoded strings
-	// Scan for runs of UTF-16LE text (alternating printable byte + 0x00)
-	utf16Strings := extractUTF16LEStrings(data, 8)
-
-	// Heuristic: look for author-like and software-like strings
-	for _, s := range utf16Strings {
-		lower := strings.ToLower(s)
-
-		// Application/software
-		for _, marker := range appMarkers {
-			if strings.Contains(lower, strings.ToLower(marker)) {
-				setIfFound(result, "Application", s)
-			}
-		}
-
-		// Windows username pattern in paths
-		if windowsPath.MatchString(s) {
-			setIfFound(result, "InternalPath", s)
-		}
-	}
-}
-
-// extractUTF16LEStrings finds UTF-16LE encoded strings in binary data.
-func extractUTF16LEStrings(data []byte, minLen int) []string {
-	var strings []string
-	var current []uint16
-
-	for i := 0; i+1 < len(data); i += 2 {
-		cp := uint16(data[i]) | uint16(data[i+1])<<8
-		if cp >= 0x20 && cp < 0x7F {
-			current = append(current, cp)
-		} else {
-			if len(current) >= minLen {
-				strings = append(strings, string(utf16.Decode(current)))
-			}
-			current = current[:0]
-		}
-	}
-	if len(current) >= minLen {
-		strings = append(strings, string(utf16.Decode(current)))
-	}
-	return strings
 }
 
 // extractXMP searches for XMP metadata blocks in raw data.
@@ -814,9 +1029,6 @@ func extractXMP(data []byte, result *MetadataResult) {
 	}
 
 	for _, f := range xmpFields {
-		if _, exists := result.Fields[f.field]; exists {
-			continue
-		}
 		// Try rdf:li extraction first (gives clean inner text)
 		val := xmpExtractLi(xmpBlock, f.tag)
 		if val == "" {
@@ -824,7 +1036,21 @@ func extractXMP(data []byte, result *MetadataResult) {
 			// Strip any remaining XML tags from the value
 			val = stripXMLTags(val)
 		}
-		setIfFound(result, f.field, val)
+		if val == "" {
+			continue
+		}
+		existing, exists := result.Fields[f.field]
+		if !exists {
+			setIfFound(result, f.field, val)
+			continue
+		}
+		// The container and the XMP packet disagree. Both matter: a PDF's
+		// /Creator is usually the producing application while XMP dc:creator
+		// is usually the person. Keep the second value under its own key
+		// rather than discarding it.
+		if !strings.EqualFold(strings.TrimSpace(existing), strings.TrimSpace(val)) {
+			setIfFound(result, "XMP"+f.field, val)
+		}
 	}
 }
 
@@ -1001,6 +1227,9 @@ func cleanString(s string) string {
 	for _, r := range s {
 		if r == '\t' || r == '\n' {
 			b.WriteRune(' ')
+		} else if r >= 0x80 && r <= 0x9F {
+			// C1 controls are unprintable; they reach here when a producer
+			// used an encoding we could not identify.
 		} else if r >= ' ' && utf8.ValidRune(r) && r != 0xFFFD {
 			b.WriteRune(r)
 		}

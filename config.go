@@ -15,12 +15,16 @@ type APIConfig struct {
 	OTXAPIKey     string
 	GoogleAPIKey  string
 	GoogleCX      string
+	GitHubToken   string
+	ChaosAPIKey   string
+	BraveAPIKey   string
 }
 
 var apiKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-:]+$`)
 
 const defaultConfigTemplate = `# Exifray config file — API keys for optional sources
-# Free sources (wayback, commoncrawl, otx, scrape, sitemap, hackertarget, crtsh) work without any keys.
+# Free sources (wayback, commoncrawl, otx, urlscan, scrape, sitemap,
+# hackertarget, crtsh, certspotter, rapiddns) work without any keys.
 
 # VirusTotal — URL discovery via domain endpoint (free: 500 lookups/day)
 vt_api_key=""
@@ -28,7 +32,8 @@ vt_api_key=""
 # URLScan.io — search API (optional, raises rate limits)
 urlscan_api_key=""
 
-# AlienVault OTX — URL list (optional, raises rate limits)
+# AlienVault OTX — URL list and passive DNS. Strongly recommended: the keyless
+# tier throttles both endpoints after a handful of queries.
 otx_api_key=""
 
 # Google Custom Search — file-type dorking (requires API key + Custom Search Engine ID)
@@ -36,6 +41,17 @@ otx_api_key=""
 # Create CSE: https://programmablesearchengine.google.com/
 google_api_key=""
 google_cx=""
+
+# GitHub — code search for document URLs referenced in public repositories
+# Any personal access token with public repo scope works.
+github_token=""
+
+# Chaos (ProjectDiscovery) — subdomain dataset
+chaos_api_key=""
+
+# Brave Search — file-type dorking against an independent index (free tier)
+# DuckDuckGo covers the same ground without a key; Brave adds coverage.
+brave_api_key=""
 `
 
 func loadAPIConfig(path string) (*APIConfig, error) {
@@ -70,7 +86,13 @@ func loadAPIConfig(path string) (*APIConfig, error) {
 		value := strings.TrimSpace(line[idx+1:])
 		value = strings.Trim(value, `"`)
 
-		if value == "" || !apiKeyRegex.MatchString(value) {
+		if value == "" {
+			continue
+		}
+		if !apiKeyRegex.MatchString(value) {
+			// Previously dropped in silence, which surfaced only as the source
+			// being skipped for no stated reason.
+			fmt.Fprintf(os.Stderr, "warning: ignoring %s in %s: value contains unexpected characters\n", key, path)
 			continue
 		}
 
@@ -85,6 +107,12 @@ func loadAPIConfig(path string) (*APIConfig, error) {
 			config.GoogleAPIKey = value
 		case "google_cx":
 			config.GoogleCX = value
+		case "github_token":
+			config.GitHubToken = value
+		case "chaos_api_key":
+			config.ChaosAPIKey = value
+		case "brave_api_key":
+			config.BraveAPIKey = value
 		}
 	}
 

@@ -23,13 +23,7 @@ var subdomainRegex = regexp.MustCompile(`(?i)([a-z0-9]([a-z0-9\-]*[a-z0-9])?\.)+
 func (r *RapidDNS) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	apiURL := fmt.Sprintf("https://rapiddns.io/subdomain/%s?full=1", domain)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; exifray/1.0)")
-
-	resp, err := client.Do(req)
+	resp, err := doRequest(ctx, client, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +54,7 @@ func (r *RapidDNS) Discover(ctx context.Context, domain string, client *http.Cli
 			continue
 		}
 		seen[match] = true
+		RecordHost(match)
 		urls = append(urls, fmt.Sprintf("https://%s/", match))
 	}
 

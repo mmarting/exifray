@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -19,62 +20,185 @@ type Scrape struct{}
 func (s *Scrape) Name() string  { return "scrape" }
 func (s *Scrape) Label() string { return "Web Scraping" }
 
+// Crawl bounds. Depth 0 reproduces the original single-page behaviour.
+var (
+	crawlDepth    = 2
+	crawlMaxPages = 60
+)
+
+// SetCrawl configures crawl depth and the page budget per host.
+func SetCrawl(depth, maxPages int) {
+	if depth >= 0 {
+		crawlDepth = depth
+	}
+	if maxPages > 0 {
+		crawlMaxPages = maxPages
+	}
+}
+
+// commonFileDirs are paths worth probing directly; directory listings and
+// upload folders are a reliable source of documents that are linked from
+// nowhere.
+var commonFileDirs = []string{
+	"/files/", "/uploads/", "/upload/", "/docs/", "/documents/",
+	"/media/", "/assets/", "/download/", "/downloads/", "/pdf/",
+	"/wp-content/uploads/", "/sites/default/files/", "/static/docs/",
+}
+
+// jsURLPattern pulls quoted paths out of JavaScript bundles. Single-page apps
+// routinely keep their document links there and nowhere in the served HTML.
+var jsURLPattern = regexp.MustCompile(`["'\x60]((?:https?://|/)[^"'\x60\s<>]{4,300})["'\x60]`)
+
 func (s *Scrape) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
-	baseURL := fmt.Sprintf("https://%s", domain)
-	urls, err := s.crawlPage(ctx, baseURL, domain, client)
+	seenPage := make(map[string]bool)
+	seenURL := make(map[string]bool)
+	var out []string
+	pages := 0
+
+	add := func(u string) {
+		if u != "" && !seenURL[u] {
+			seenURL[u] = true
+			out = append(out, u)
+		}
+	}
+
+	// Establish which scheme the host answers on before crawling.
+	base := fmt.Sprintf("https://%s", domain)
+	links, assets, err := s.crawlPage(ctx, base, domain, client)
 	if err != nil {
-		// Try HTTP if HTTPS fails
-		baseURL = fmt.Sprintf("http://%s", domain)
-		urls, err = s.crawlPage(ctx, baseURL, domain, client)
+		base = fmt.Sprintf("http://%s", domain)
+		links, assets, err = s.crawlPage(ctx, base, domain, client)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return urls, nil
+	pages++
+	seenPage[base] = true
+	for _, a := range assets {
+		add(a)
+	}
+
+	// Breadth-first over in-scope HTML pages. The previous implementation
+	// fetched only the root, so the document directories that hang off
+	// /about, /press or /investors were never seen.
+	frontier := links
+	for depth := 0; depth < crawlDepth && pages < crawlMaxPages; depth++ {
+		var next []string
+		for _, page := range frontier {
+			if ctx.Err() != nil || pages >= crawlMaxPages {
+				break
+			}
+			if seenPage[page] || !s.crawlable(page, domain) {
+				continue
+			}
+			seenPage[page] = true
+			pages++
+
+			childLinks, childAssets, err := s.crawlPage(ctx, page, domain, client)
+			if err != nil {
+				continue
+			}
+			for _, a := range childAssets {
+				add(a)
+			}
+			next = append(next, childLinks...)
+		}
+		frontier = next
+		if len(frontier) == 0 {
+			break
+		}
+	}
+
+	// Probe well-known document directories for listings.
+	for _, dir := range commonFileDirs {
+		if ctx.Err() != nil {
+			break
+		}
+		probe := strings.TrimSuffix(base, "/") + dir
+		if seenPage[probe] {
+			continue
+		}
+		seenPage[probe] = true
+		_, assets, err := s.crawlPage(ctx, probe, domain, client)
+		if err != nil {
+			continue
+		}
+		for _, a := range assets {
+			add(a)
+		}
+	}
+
+	return out, nil
 }
 
-func (s *Scrape) crawlPage(ctx context.Context, pageURL, domain string, client *http.Client) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
-	if err != nil {
-		return nil, err
+// crawlable reports whether a URL is an in-scope page worth following.
+func (s *Scrape) crawlable(rawURL, domain string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	if !InScope(u.Host, domain) {
+		return false
+	}
+	// Do not follow links to the files themselves; they are the payload.
+	return !HasTargetExtension(rawURL)
+}
 
-	resp, err := client.Do(req)
+// crawlPage fetches one URL and splits what it finds into pages worth
+// following and file URLs worth reporting.
+func (s *Scrape) crawlPage(ctx context.Context, pageURL, domain string, client *http.Client) (links, assets []string, err error) {
+	resp, err := doRequest(ctx, client, pageURL, map[string]string{
+		"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	body := io.LimitReader(resp.Body, 5*1024*1024)
-	return s.extractURLs(body, pageURL, domain)
+	base, err := url.Parse(pageURL)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	body := io.LimitReader(resp.Body, 8*1024*1024)
+
+	if strings.Contains(ct, "javascript") || strings.HasSuffix(strings.ToLower(base.Path), ".js") {
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, s.extractFromJS(string(data), base, domain), nil
+	}
+
+	return s.extractURLs(body, base, domain)
 }
 
-func (s *Scrape) extractURLs(r io.Reader, baseURLStr, domain string) ([]string, error) {
-	baseURL, err := url.Parse(baseURLStr)
-	if err != nil {
-		return nil, err
-	}
-
+// extractURLs walks the document and returns in-scope page links and in-scope
+// file URLs separately.
+//
+// Scope is enforced here. The original signature took the target domain and
+// never used it, so every absolute link on the page — CDNs, partner sites,
+// third-party trackers — was returned and subsequently downloaded.
+func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, assets []string, err error) {
 	tokenizer := html.NewTokenizer(r)
 	seen := make(map[string]bool)
-	var urls []string
 
-	// Attributes that may contain URLs
 	urlAttrs := map[string][]string{
 		"a":      {"href"},
-		"img":    {"src"},
+		"img":    {"src", "data-src"},
 		"link":   {"href"},
 		"embed":  {"src"},
 		"object": {"data"},
-		"source": {"src"},
-		"video":  {"src"},
+		"source": {"src", "srcset"},
+		"video":  {"src", "poster"},
 		"audio":  {"src"},
+		"iframe": {"src"},
+		"script": {"src"},
 	}
 
 	for {
@@ -87,33 +211,83 @@ func (s *Scrape) extractURLs(r io.Reader, baseURLStr, domain string) ([]string, 
 		}
 
 		t := tokenizer.Token()
-		tagName := strings.ToLower(t.Data)
-
-		attrs, ok := urlAttrs[tagName]
+		attrs, ok := urlAttrs[strings.ToLower(t.Data)]
 		if !ok {
 			continue
 		}
 
 		for _, attr := range attrs {
 			for _, a := range t.Attr {
-				if strings.ToLower(a.Key) != attr {
+				if !strings.EqualFold(a.Key, attr) {
 					continue
 				}
 				val := strings.TrimSpace(a.Val)
-				if val == "" || strings.HasPrefix(val, "javascript:") || strings.HasPrefix(val, "mailto:") || val == "#" {
+				if val == "" || val == "#" ||
+					strings.HasPrefix(val, "javascript:") ||
+					strings.HasPrefix(val, "mailto:") ||
+					strings.HasPrefix(val, "tel:") ||
+					strings.HasPrefix(val, "data:") {
 					continue
 				}
-
-				resolved := resolveURL(baseURL, val)
-				if resolved != "" && !seen[resolved] {
+				// srcset holds a comma-separated candidate list.
+				for _, candidate := range splitSrcset(val) {
+					resolved := resolveURL(base, candidate)
+					if resolved == "" || seen[resolved] {
+						continue
+					}
 					seen[resolved] = true
-					urls = append(urls, resolved)
+
+					u, err := url.Parse(resolved)
+					if err != nil || !InScope(u.Host, domain) {
+						continue
+					}
+					if HasTargetExtension(resolved) {
+						assets = append(assets, resolved)
+					} else {
+						links = append(links, resolved)
+					}
 				}
 			}
 		}
 	}
 
-	return urls, nil
+	return links, assets, nil
+}
+
+// extractFromJS pulls in-scope file URLs out of a JavaScript bundle.
+func (s *Scrape) extractFromJS(content string, base *url.URL, domain string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, m := range jsURLPattern.FindAllStringSubmatch(content, 5000) {
+		resolved := resolveURL(base, m[1])
+		if resolved == "" || seen[resolved] || !HasTargetExtension(resolved) {
+			continue
+		}
+		u, err := url.Parse(resolved)
+		if err != nil || !InScope(u.Host, domain) {
+			continue
+		}
+		seen[resolved] = true
+		out = append(out, resolved)
+	}
+	return out
+}
+
+func splitSrcset(val string) []string {
+	if !strings.Contains(val, ",") {
+		return []string{val}
+	}
+	var out []string
+	for _, part := range strings.Split(val, ",") {
+		part = strings.TrimSpace(part)
+		if i := strings.IndexAny(part, " \t"); i > 0 {
+			part = part[:i]
+		}
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func resolveURL(base *url.URL, rawURL string) string {
@@ -122,7 +296,27 @@ func resolveURL(base *url.URL, rawURL string) string {
 		return ""
 	}
 	resolved := base.ResolveReference(ref)
+	if resolved.Scheme != "http" && resolved.Scheme != "https" {
+		return ""
+	}
 	// Strip fragment
 	resolved.Fragment = ""
 	return resolved.String()
+}
+
+// ExtractFileLinks fetches one page and returns the in-scope file URLs it
+// links to.
+//
+// Discovery finds far more pages than files: on one site the sitemap
+// returned 1,214 URLs and Common Crawl 1,783, of which none were documents
+// because they are all HTML. Those pages were being discarded, when they are
+// precisely the pages that link to the documents. Visiting a page that another
+// source already proved exists is much cheaper than guessing at paths.
+func ExtractFileLinks(ctx context.Context, client *http.Client, pageURL, domain string) []string {
+	s := &Scrape{}
+	_, assets, err := s.crawlPage(ctx, pageURL, domain, client)
+	if err != nil {
+		return nil
+	}
+	return assets
 }

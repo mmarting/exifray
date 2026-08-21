@@ -1,11 +1,14 @@
 package sources
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -44,6 +47,13 @@ func (s *Sitemap) Discover(ctx context.Context, domain string, client *http.Clie
 
 		var sitemapURL string
 		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
+			// An absolute entry comes from the target's own robots.txt or from
+			// a sitemap index, so the target chooses the host. Without this
+			// check a site can point the scan at an internal address and read
+			// the result back out of the findings.
+			if !urlInScope(p, domain) {
+				continue
+			}
 			sitemapURL = p
 		} else {
 			sitemapURL = fmt.Sprintf("https://%s%s", domain, p)
@@ -55,19 +65,19 @@ func (s *Sitemap) Discover(ctx context.Context, domain string, client *http.Clie
 		seen[sitemapURL] = true
 
 		urls, nested := s.fetchSitemap(ctx, sitemapURL, client)
-		allURLs = append(allURLs, urls...)
+		allURLs = append(allURLs, inScopeOnly(urls, domain)...)
 
 		// Follow nested sitemaps (one level deep)
 		for _, nestedURL := range nested {
 			if ctx.Err() != nil {
 				break
 			}
-			if seen[nestedURL] {
+			if seen[nestedURL] || !urlInScope(nestedURL, domain) {
 				continue
 			}
 			seen[nestedURL] = true
 			nestedURLs, _ := s.fetchSitemap(ctx, nestedURL, client)
-			allURLs = append(allURLs, nestedURLs...)
+			allURLs = append(allURLs, inScopeOnly(nestedURLs, domain)...)
 		}
 	}
 
@@ -92,13 +102,7 @@ type sitemapEntry struct {
 
 // fetchSitemap fetches and parses a sitemap, returning file URLs and nested sitemap URLs.
 func (s *Sitemap) fetchSitemap(ctx context.Context, sitemapURL string, client *http.Client) (urls []string, nested []string) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sitemapURL, nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; exifray/1.0)")
-
-	resp, err := client.Do(req)
+	resp, err := doRequest(ctx, client, sitemapURL, nil)
 	if err != nil {
 		return
 	}
@@ -108,9 +112,20 @@ func (s *Sitemap) fetchSitemap(ctx context.Context, sitemapURL string, client *h
 		return
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024*1024))
 	if err != nil {
 		return
+	}
+
+	// Sitemaps are commonly served gzipped, either by extension or by
+	// Content-Encoding the transport did not unwrap.
+	if len(data) > 2 && data[0] == 0x1f && data[1] == 0x8b {
+		if zr, zerr := gzip.NewReader(bytes.NewReader(data)); zerr == nil {
+			if unzipped, rerr := io.ReadAll(io.LimitReader(zr, 64*1024*1024)); rerr == nil && len(unzipped) > 0 {
+				data = unzipped
+			}
+			zr.Close()
+		}
 	}
 
 	// Try as sitemap index first
@@ -163,13 +178,7 @@ func (s *Sitemap) fetchSitemap(ctx context.Context, sitemapURL string, client *h
 
 func (s *Sitemap) parseSitemapsFromRobots(ctx context.Context, domain string, client *http.Client) []string {
 	robotsURL := fmt.Sprintf("https://%s/robots.txt", domain)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; exifray/1.0)")
-
-	resp, err := client.Do(req)
+	resp, err := doRequest(ctx, client, robotsURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -196,4 +205,26 @@ func (s *Sitemap) parseSitemapsFromRobots(ctx context.Context, domain string, cl
 		}
 	}
 	return sitemaps
+}
+
+// urlInScope reports whether an absolute URL belongs to the target.
+func urlInScope(rawURL, domain string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	return InScope(u.Host, domain)
+}
+
+// inScopeOnly drops URLs that point somewhere other than the target. A
+// sitemap is written by the site being scanned, so its contents are no more
+// trustworthy than any other response from it.
+func inScopeOnly(urls []string, domain string) []string {
+	out := urls[:0:0]
+	for _, u := range urls {
+		if urlInScope(u, domain) {
+			out = append(out, u)
+		}
+	}
+	return out
 }

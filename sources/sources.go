@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -28,7 +29,25 @@ func Register(s Source) {
 var needsAPI = map[string]bool{
 	"virustotal": true,
 	"google":     true,
+	"github":     true,
+	"chaos":      true,
+	"brave":      true,
 }
+
+// optIn lists sources that are NOT run by "all" and must be named explicitly
+// with -s. Membership here is about blast radius, not cost.
+//
+// Bucket probing guesses object-storage names derived from the target and
+// queries AWS, GCS and Azure directly — roughly 360 requests per scan, most of
+// them for buckets that belong to somebody else. On an engagement with a
+// written scope that is traffic outside it, so it has to be an explicit
+// choice rather than something an upgrade turns on.
+var optIn = map[string]bool{
+	"buckets": true,
+}
+
+// IsOptIn reports whether a source must be requested by name.
+func IsOptIn(name string) bool { return optIn[name] }
 
 // All returns all registered sources, sorted: free sources first, API sources last.
 func All() []Source {
@@ -55,6 +74,24 @@ func GetAPIKey(name string) string {
 	return apiKeys[name]
 }
 
+// ErrPartial reports that a source returned some results but stopped before
+// it was finished — throttled, timed out, or cut off mid-pagination.
+//
+// This matters more than it looks. The bug this branch set out to fix was
+// Wayback silently yielding zero URLs on a large domain; returning 4,600 of
+// 31,600 with no indication is the same failure wearing a better disguise,
+// because nothing downstream can tell a small domain from a truncated one.
+type ErrPartial struct {
+	Got   int
+	Cause error
+}
+
+func (e *ErrPartial) Error() string {
+	return fmt.Sprintf("partial results (%d so far): %v", e.Got, e.Cause)
+}
+
+func (e *ErrPartial) Unwrap() error { return e.Cause }
+
 // ErrNeedsConfig is returned when a source requires API configuration.
 type ErrNeedsConfig struct {
 	Hint string
@@ -69,7 +106,13 @@ func (e *ErrNeedsConfig) Error() string {
 func FilterByName(names []string) []Source {
 	for _, n := range names {
 		if strings.ToLower(n) == "all" {
-			return registry
+			var out []Source
+			for _, s := range registry {
+				if !optIn[s.Name()] {
+					out = append(out, s)
+				}
+			}
+			return out
 		}
 	}
 	nameSet := make(map[string]bool)

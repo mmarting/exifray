@@ -3,14 +3,17 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +70,43 @@ func main() {
 	configPath := flag.String("config", filepath.Join(os.Getenv("HOME"), ".exifray.conf"), "Config file path")
 	flag.StringVar(configPath, "c", filepath.Join(os.Getenv("HOME"), ".exifray.conf"), "Config file path")
 
+	// --- 1.2 additions. Every existing flag above keeps its name, type and
+	// default, so integrations that shell out to exifray are unaffected. ---
+	archiveFallback := flag.Bool("archive-fallback", true, "Fetch from the Wayback Machine when a file is gone")
+	noArchive := flag.Bool("no-archive-fallback", false, "Disable the Wayback Machine fallback")
+	archiveRate := flag.Float64("archive-rate-limit", 2, "Max Wayback Machine requests per second (0 = unlimited)")
+	archiveLatest := flag.Bool("archive-latest", false, "Use the most recent archive capture instead of the earliest")
+	// Kept deliberately low. Expansion crawls every host it is given, so a
+	// large default silently turns one command into thousands of page fetches
+	// against an estate the operator did not enumerate themselves.
+	expandHosts := flag.Int("expand-hosts", 5, "Crawl this many discovered subdomains (0 disables)")
+	crawlDepth := flag.Int("crawl-depth", 2, "Crawl depth for the scrape source")
+	crawlPages := flag.Int("crawl-pages", 60, "Max pages to crawl per host")
+	crawlKnown := flag.Int("crawl-known", 150, "Visit this many pages other sources found, looking for document links (0 disables)")
+	ccIndexes := flag.Int("cc-indexes", 3, "Common Crawl indexes to query")
+	limit := flag.Int("limit", 0, "Max file URLs to analyze (0 = unlimited)")
+	rangeFetch := flag.Bool("range-fetch", true, "Request only the byte ranges that carry metadata")
+	insecure := flag.Bool("insecure", false, "Skip TLS verification (for use with an intercepting proxy)")
+	flag.BoolVar(insecure, "k", false, "Skip TLS verification")
+	minSeverity := flag.String("min-severity", "info", "Minimum severity to report (info|interesting|notable)")
+	maxSizeMB := flag.Int("max-size", 50, "Max megabytes to download per file")
+	hostConcurrency := flag.Int("host-concurrency", 5, "Max simultaneous requests per host")
+	outputDir := flag.String("output-dir", "", "Write users.txt, emails.txt and other artifacts here")
+	stream := flag.Bool("stream", false, "Emit one NDJSON record per result as it completes")
+	urlsOnly := flag.Bool("urls-only", false, "Print discovered file URLs and skip extraction")
+	diffFile := flag.String("diff", "", "Report only findings absent from a previous JSON run")
+	exitCode := flag.Bool("exit-code", false, "Exit 1 when no findings, 2 on error")
+	extAdd := flag.String("ext-add", "", "Extensions to add to the defaults (comma-separated)")
+	noIntel := flag.Bool("no-intel", false, "Skip the correlation pass")
+	cacheDir := flag.String("cache-dir", "", "Cache extraction results here so re-runs skip completed work")
+	cacheTTL := flag.Int("cache-ttl", 0, "Expire cached entries after this many days (0 = never)")
+	cacheDiscTTL := flag.Int("cache-discovery-ttl", 24, "Hours a cached URL list stays usable")
+	localDir := flag.String("dir", "", "Scan files in a local directory instead of the network")
+	archiveOnly := flag.Bool("archive-only", false, "Fetch from the Wayback Machine without trying the live host")
+	webhook := flag.String("webhook", "", "POST a summary to this URL when findings exist")
+	htmlReport := flag.Bool("html", false, "Also write report.html into --output-dir")
+	combined := flag.Bool("combined", false, "Merge results across all scanned domains into one report")
+
 	flag.Usage = printUsage
 	flag.Parse()
 
@@ -101,14 +141,19 @@ func main() {
 		f.Close()
 	}
 
-	// Read from stdin if piped
-	if stat, _ := os.Stdin.Stat(); stat != nil && (stat.Mode()&os.ModeCharDevice) == 0 {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line != "" && !strings.HasPrefix(line, "#") {
-				if d := cleanDomain(line); d != "" {
-					domains = append(domains, d)
+	// Read domains from stdin only when no input source was named on the
+	// command line. Reading unconditionally whenever stdin is not a terminal
+	// makes the tool block forever under cron, CI, systemd and xargs, which
+	// all hand the process an open pipe it will never see data on.
+	if *domain == "" && *list == "" && *urlsFile == "" && *localDir == "" {
+		if stat, _ := os.Stdin.Stat(); stat != nil && (stat.Mode()&os.ModeCharDevice) == 0 {
+			scanner := bufio.NewScanner(os.Stdin)
+			for scanner.Scan() {
+				line := strings.TrimSpace(scanner.Text())
+				if line != "" && !strings.HasPrefix(line, "#") {
+					if d := cleanDomain(line); d != "" {
+						domains = append(domains, d)
+					}
 				}
 			}
 		}
@@ -117,7 +162,7 @@ func main() {
 	// Dedup domains
 	domains = dedupDomains(domains)
 
-	if len(domains) == 0 && *urlsFile == "" {
+	if len(domains) == 0 && *urlsFile == "" && *localDir == "" {
 		printUsage()
 		os.Exit(1)
 	}
@@ -145,12 +190,24 @@ func main() {
 	if apiCfg.GoogleCX != "" {
 		keys["google_cx"] = apiCfg.GoogleCX
 	}
+	if apiCfg.GitHubToken != "" {
+		keys["github_token"] = apiCfg.GitHubToken
+	}
+	if apiCfg.ChaosAPIKey != "" {
+		keys["chaos_api_key"] = apiCfg.ChaosAPIKey
+	}
+	if apiCfg.BraveAPIKey != "" {
+		keys["brave_api_key"] = apiCfg.BraveAPIKey
+	}
 	sources.SetAPIKeys(keys)
 
 	// --- Config ---
 	exts := DefaultExtensions
 	if *extensions != "" {
 		exts = parseExtensions(*extensions)
+	}
+	if *extAdd != "" {
+		exts = append(append([]string{}, exts...), parseExtensions(*extAdd)...)
 	}
 
 	cfg := &Config{
@@ -169,7 +226,41 @@ func main() {
 		Sources:    strings.Split(*sourcesFlag, ","),
 		ShowURLs:   *showURLs,
 		URLsFile:   *urlsFile,
+
+		ArchiveFallback:  *archiveFallback && !*noArchive,
+		ArchiveRateLimit: *archiveRate,
+		ExpandHosts:      *expandHosts,
+		CrawlDepth:       *crawlDepth,
+		CrawlPages:       *crawlPages,
+		CrawlKnown:       *crawlKnown,
+		CCIndexes:        *ccIndexes,
+		Limit:            *limit,
+		RangeFetch:       *rangeFetch,
+		Insecure:         *insecure,
+		MinSeverity:      parseSeverity(*minSeverity),
+		MaxSize:          int64(*maxSizeMB) * 1024 * 1024,
+		HostConcurrency:  *hostConcurrency,
+		OutputDir:        *outputDir,
+		Stream:           *stream,
+		URLsOnly:         *urlsOnly,
+		DiffFile:         *diffFile,
+		ExitCode:         *exitCode,
+		NoIntel:          *noIntel,
+		CacheDir:         *cacheDir,
+		CacheTTLDays:     *cacheTTL,
+		LocalDir:         *localDir,
+		ArchiveOnly:      *archiveOnly,
+		Webhook:          *webhook,
+		HTMLReport:       *htmlReport,
+		Combined:         *combined,
 	}
+
+	// Hand scan-wide settings to the sources package so they can filter
+	// server-side rather than transferring everything and discarding it here.
+	sources.SetPreferLatestCapture(*archiveLatest)
+	sources.SetExtensions(cfg.Extensions)
+	sources.SetCrawl(cfg.CrawlDepth, cfg.CrawlPages)
+	sources.SetCommonCrawlIndexes(cfg.CCIndexes)
 
 	// --- Context with signal handling ---
 	ctx, cancel := context.WithCancel(context.Background())
@@ -191,21 +282,101 @@ func main() {
 	client := newHTTPClient(cfg)
 
 	// --- Process ---
-	if cfg.URLsFile != "" {
+	cache, cerr := newCache(cfg.CacheDir, cfg.CacheTTLDays)
+	if cerr != nil {
+		red.Fprintf(os.Stderr, "Error: cannot use cache dir: %v\n", cerr)
+		os.Exit(2)
+	}
+	cache.SetDiscoveryTTL(*cacheDiscTTL)
+	fetcher := newFetcher(cfg, client).withCache(cache)
+
+	totalFindings := 0
+	if cfg.LocalDir != "" {
+		totalFindings += processLocalDir(ctx, cfg, client, cfg.LocalDir)
+	} else if cfg.URLsFile != "" {
 		urls := readURLsFromFile(cfg.URLsFile)
 		if len(urls) == 0 {
 			red.Fprintf(os.Stderr, "Error: no valid URLs found in %s\n", cfg.URLsFile)
 			os.Exit(1)
 		}
-		processURLs(ctx, cfg, urls, client)
+		totalFindings += processURLs(ctx, cfg, urls, fetcher)
 	} else {
 		for _, d := range cfg.Domains {
-			processDomain(ctx, cfg, d, client)
+			totalFindings += processDomain(ctx, cfg, d, fetcher)
 		}
+	}
+
+	// --- Combined view across every domain in this run ---
+	if cfg.Combined {
+		emitCombined(cfg, client)
+	}
+
+	if h, m, w := cache.Stats(); h+w > 0 && !cfg.Quiet {
+		dim.Fprintf(os.Stderr, "  Cache: %d hits, %d misses, %d written\n", h, m, w)
+	}
+
+	// Exit status stays 0 unless the caller opts in, so existing pipelines
+	// that check the return code keep working exactly as before.
+	if cfg.ExitCode && totalFindings == 0 {
+		os.Exit(1)
 	}
 }
 
-func processDomain(ctx context.Context, cfg *Config, domain string, client *http.Client) {
+// runAccumulator collects results across domains so --combined can report the
+// organisation rather than each domain separately. One company routinely owns
+// several domains, and the same people appear across all of them.
+var runAccumulator struct {
+	sync.Mutex
+	domains  []string
+	results  []MetadataResult
+	findings []Finding
+	urls     []string
+}
+
+func accumulate(domain string, urls []string, results []MetadataResult, findings []Finding) {
+	runAccumulator.Lock()
+	defer runAccumulator.Unlock()
+	runAccumulator.domains = append(runAccumulator.domains, domain)
+	runAccumulator.results = append(runAccumulator.results, results...)
+	runAccumulator.findings = append(runAccumulator.findings, findings...)
+	runAccumulator.urls = append(runAccumulator.urls, urls...)
+}
+
+// emitCombined writes the merged view once every domain has been scanned.
+func emitCombined(cfg *Config, combinedClient *http.Client) {
+	runAccumulator.Lock()
+	defer runAccumulator.Unlock()
+
+	if len(runAccumulator.domains) < 2 {
+		return // nothing to merge
+	}
+
+	label := "combined"
+	if len(runAccumulator.domains) > 0 {
+		label = "combined-" + runAccumulator.domains[0]
+	}
+
+	// Identity clustering is what makes this worth doing: a person who
+	// appears as one spelling on one domain and another elsewhere collapses
+	// into a single entry only when the corpora are merged.
+	intel := buildIntel(runAccumulator.domains[0], runAccumulator.results, runAccumulator.findings)
+
+	if !cfg.Quiet && !cfg.JSON {
+		printSection("Combined")
+		fmt.Fprintf(os.Stderr, "  %d domains, %d findings merged\n",
+			len(runAccumulator.domains), len(dedupFindingsGlobal(runAccumulator.findings)))
+		if intel != nil {
+			printIntel(intel)
+		}
+	}
+
+	if err := writeArtifacts(cfg, label, runAccumulator.findings, intel, runAccumulator.urls); err != nil {
+		red.Fprintf(os.Stderr, "Error: %v\n", err)
+	}
+	notifyWebhook(cfg, combinedClient, strings.Join(runAccumulator.domains, ","), runAccumulator.findings, intel)
+}
+
+func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) int {
 	// Filter sources
 	sourceNames := cfg.Sources
 	enabledSources := sources.FilterByName(sourceNames)
@@ -214,93 +385,167 @@ func processDomain(ctx context.Context, cfg *Config, domain string, client *http
 	// --- Discovery ---
 	if !cfg.Quiet && !cfg.JSON {
 		printSection("Discovery")
+		enabled := 0
+		for _, src := range allSources {
+			if sources.IsEnabled(src.Name(), enabledSources) {
+				enabled++
+			}
+		}
+		dim.Fprintf(os.Stderr, "  Querying %d sources concurrently; slower ones hold up the line below them...\n", enabled)
 	}
 
 	var allURLs []string
 	var sourceResults []SourceResult
+	var partialSources []string
+
+	// Sources run concurrently. They were serialised, which on one site meant
+	// 223 seconds of the 670-second scan spent waiting on nineteen endpoints
+	// one at a time — most of that idle, since the slow ones are slow because
+	// they are remote rather than because they are busy. Per-host pacing still
+	// applies, so a shared API is not hit any harder than before.
+	type discovery struct {
+		index   int
+		src     sources.Source
+		urls    []string
+		err     error
+		cached  bool
+		partial *sources.ErrPartial
+	}
+
+	discovered := make([]discovery, len(allSources))
+	// One channel per source, closed when that source finishes. Closing gives
+	// the reporter a happens-before edge on the slot it then reads.
+	done := make([]chan struct{}, len(allSources))
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	var dwg sync.WaitGroup
+	dsem := make(chan struct{}, minInt(cfg.Workers, 8))
 
 	for i, src := range allSources {
-		if ctx.Err() != nil {
-			break
+		discovered[i] = discovery{index: i, src: src}
+		if !sources.IsEnabled(src.Name(), enabledSources) || ctx.Err() != nil {
+			close(done[i])
+			continue
 		}
 
-		enabled := sources.IsEnabled(src.Name(), enabledSources)
+		dwg.Add(1)
+		dsem <- struct{}{}
+		go func(idx int, s sources.Source) {
+			defer dwg.Done()
+			defer close(done[idx])
+			defer func() { <-dsem }()
 
-		if !enabled {
+			if cached, ok := f.cache.GetDiscovery(domain, s.Name()); ok {
+				discovered[idx].urls = cached
+				discovered[idx].cached = true
+				return
+			}
+
+			// Attribute whatever this source records to this source, which a
+			// shared counter could not do once these run concurrently.
+			collector := sources.BeginCollect()
+			urls, err := discoverWithRetry(ctx, cfg, s, domain, f.client)
+			hosts, snaps := collector.End()
+
+			var partial *sources.ErrPartial
+			if errors.As(err, &partial) {
+				discovered[idx].partial = partial
+				err = nil
+			}
+			discovered[idx].urls, discovered[idx].err = urls, err
+
+			if err == nil && partial == nil {
+				f.cache.PutDiscovery(domain, s.Name(), urls, hosts, snaps)
+			}
+		}(i, src)
+	}
+	// Report in registry order, but as results arrive rather than after all of
+	// them. Waiting for every source before printing anything left the screen
+	// on a bare "Discovery" heading for minutes and then dumped nineteen lines
+	// at once, which reads as a hang.
+	for i := range discovered {
+		waitForSource(ctx, cfg, done, i, allSources)
+		r := discovered[i]
+		src := r.src
+		if !sources.IsEnabled(src.Name(), enabledSources) {
 			if !cfg.Quiet && !cfg.JSON {
-				printSourceResult(i+1, len(allSources), src.Label(), 0, 0, true)
+				if sources.IsOptIn(src.Name()) {
+					printSourceSkip(i+1, len(allSources), src.Label(),
+						"opt-in — enable with -s "+src.Name())
+				} else {
+					printSourceResult(i+1, len(allSources), src.Label(), 0, 0, true)
+				}
 			}
 			sourceResults = append(sourceResults, SourceResult{
-				Name:  src.Name(),
-				Label: src.Label(),
-				Count: 0,
+				Name: src.Name(), Label: src.Label(), Count: 0,
 			})
 			continue
 		}
 
-		if cfg.Verbose {
-			logVerbose("querying %s...", src.Label())
+		if r.partial != nil && r.partial.Got == 0 {
+			if !cfg.Quiet {
+				printSourceSkip(i+1, len(allSources), src.Label(), r.partial.Cause.Error())
+			}
+			sourceResults = append(sourceResults, SourceResult{
+				Name: src.Name(), Label: src.Label(), Count: 0,
+			})
+			continue
+		}
+		if r.partial != nil {
+			if !cfg.Quiet {
+				yellow.Fprintf(os.Stderr, "  [warn] ")
+				fmt.Fprintf(os.Stderr, "%s returned partial results: %v\n", src.Name(), r.partial.Cause)
+			}
+			partialSources = append(partialSources, src.Name())
 		}
 
-		var urls []string
-		var err error
-		retries := 0
-		// Discovery sources get 3x timeout — APIs like crt.sh and Wayback
-		// return large responses that need more time than file downloads.
-		discoverTimeout := cfg.Timeout * 3
-		for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
-			dctx, dcancel := context.WithTimeout(ctx, discoverTimeout)
-			urls, err = src.Discover(dctx, domain, client)
-			dcancel()
-			if err == nil {
-				break
-			}
-			// Don't retry config errors or non-retryable errors
-			if _, ok := err.(*sources.ErrNeedsConfig); ok || !isRetryableError(err.Error()) {
-				break
-			}
-			if attempt < cfg.MaxRetries {
-				retries++
-				if !cfg.Quiet && !cfg.JSON {
-					dim.Fprintf(os.Stderr, "  [retry] %s failed (%v), waiting %ds...\n", src.Name(), err, int(cfg.RetryDelay.Seconds())*retries)
-				}
-				time.Sleep(cfg.RetryDelay * time.Duration(attempt+1))
-			}
-		}
-		_ = retries
-		if err != nil {
-			// Check if source just needs API configuration (not a real error)
-			if needsCfg, ok := err.(*sources.ErrNeedsConfig); ok {
+		if r.err != nil {
+			if needsCfg, ok := r.err.(*sources.ErrNeedsConfig); ok {
 				if !cfg.Quiet && !cfg.JSON {
 					printSourceSkip(i+1, len(allSources), src.Label(), needsCfg.Hint)
 				}
-			} else {
-				if !cfg.Quiet && !cfg.JSON {
-					printSourceError(i+1, len(allSources), src.Label(), err)
-				}
-				if cfg.Verbose {
-					logVerbose("%s error: %v", src.Name(), err)
+			} else if !cfg.Quiet {
+				switch {
+				case isDownstreamOutage(r.err.Error()):
+					printSourceSkip(i+1, len(allSources), src.Label(),
+						"service unavailable ("+r.err.Error()+")")
+				case isProviderThrottle(r.err.Error()):
+					printSourceSkip(i+1, len(allSources), src.Label(), throttleHint(src.Name(), r.err))
+				default:
+					printSourceError(i+1, len(allSources), src.Label(), r.err)
 				}
 			}
+			if cfg.Verbose {
+				logVerbose("%s error: %v", src.Name(), r.err)
+			}
 			sourceResults = append(sourceResults, SourceResult{
-				Name:  src.Name(),
-				Label: src.Label(),
-				Count: 0,
-				Err:   err,
+				Name: src.Name(), Label: src.Label(), Count: 0, Err: r.err,
 			})
 			continue
 		}
 
-		fileURLs := filterByExtension(urls, cfg.Extensions)
+		fileURLs := filterByExtension(r.urls, cfg.Extensions)
 		if !cfg.Quiet && !cfg.JSON {
-			printSourceResult(i+1, len(allSources), src.Label(), len(urls), len(fileURLs), false)
+			printSourceResult(i+1, len(allSources), src.Label(), len(r.urls), len(fileURLs), false)
+			if r.cached {
+				dim.Fprintf(os.Stderr, "        (from cache)\n")
+			}
 		}
-
-		allURLs = append(allURLs, urls...)
+		allURLs = append(allURLs, r.urls...)
 		sourceResults = append(sourceResults, SourceResult{
-			Name:  src.Name(),
-			Label: src.Label(),
-			Count: len(fileURLs),
+			Name: src.Name(), Label: src.Label(), Count: len(fileURLs),
+		})
+	}
+	dwg.Wait()
+
+	// --- Harvest the pages discovery already proved exist ---
+	if harvested := harvestKnownPages(ctx, cfg, domain, f, allURLs); len(harvested) > 0 {
+		allURLs = append(allURLs, harvested...)
+		sourceResults = append(sourceResults, SourceResult{
+			Name:  "known-pages",
+			Label: "Known Page Harvest",
+			Count: len(filterByExtension(harvested, cfg.Extensions)),
 		})
 	}
 
@@ -308,17 +553,57 @@ func processDomain(ctx context.Context, cfg *Config, domain string, client *http
 	uniqueURLs := dedup(allURLs)
 	filteredURLs := filterByExtension(uniqueURLs, cfg.Extensions)
 
+	// Rank and prune before any limit is applied, so --limit keeps the most
+	// promising URLs rather than the first ones discovery happened to return.
+	ranked := prioritize(filteredURLs, cfg)
+	if dropped := ranked.DroppedStatus + ranked.DroppedDup + ranked.DroppedEmpty; dropped > 0 {
+		if !cfg.Quiet && !cfg.JSON {
+			dim.Fprintf(os.Stderr,
+				"  Skipped %d URLs the archive already answered for: %d non-200, %d duplicate content, %d empty\n",
+				dropped, ranked.DroppedStatus, ranked.DroppedDup, ranked.DroppedEmpty)
+		}
+	}
+	filteredURLs = ranked.URLs
+
+	if cfg.Limit > 0 && len(filteredURLs) > cfg.Limit {
+		docsBefore := ranked.Documents
+		filteredURLs = filteredURLs[:cfg.Limit]
+		docsKept := 0
+		for _, u := range filteredURLs {
+			if docExtensions[strings.ToLower(filepath.Ext(urlPath(u)))] > 0 {
+				docsKept++
+			}
+		}
+		if !cfg.Quiet && !cfg.JSON {
+			dim.Fprintf(os.Stderr, "  Limiting to the %d highest-value of %d URLs (%d/%d documents kept)\n",
+				cfg.Limit, len(ranked.URLs), docsKept, docsBefore)
+		}
+	}
+
 	if !cfg.Quiet && !cfg.JSON {
 		printDedup(len(filteredURLs))
+	}
+	if len(partialSources) > 0 && !cfg.Quiet {
+		yellow.Fprintf(os.Stderr, "  [warn] ")
+		fmt.Fprintf(os.Stderr, "discovery was truncated for: %s — the real total is higher\n",
+			strings.Join(partialSources, ", "))
+	}
+
+	if cfg.URLsOnly {
+		for _, u := range filteredURLs {
+			fmt.Println(u)
+		}
+		return len(filteredURLs)
 	}
 
 	if len(filteredURLs) == 0 {
 		if !cfg.Quiet && !cfg.JSON {
 			dim.Fprintln(os.Stderr, "  No files to analyze.")
 		}
-		outputResults(cfg, domain, sourceResults, filteredURLs, nil, nil)
-		outputToFile(cfg, domain, sourceResults, filteredURLs, nil, nil)
-		return
+		emptyWarn := buildWarnings(sourceResults, partialSources, f.cache.Degraded())
+		outputResults(cfg, domain, sourceResults, filteredURLs, nil, nil, nil, emptyWarn)
+		outputToFile(cfg, domain, sourceResults, filteredURLs, nil, nil, nil, emptyWarn)
+		return 0
 	}
 
 	// --- Metadata extraction ---
@@ -334,39 +619,418 @@ func processDomain(ctx context.Context, cfg *Config, domain string, client *http
 		bar = newNoopBar()
 	}
 
-	results := extractAll(ctx, filteredURLs, client, cfg.Workers, cfg.Timeout, cfg.MaxRetries, cfg.RetryDelay, bar)
+	results := extractAll(ctx, cfg, filteredURLs, f, bar)
 	bar.Finish()
 
-	// Count reachable vs failed
-	reachable := 0
-	for _, r := range results {
-		if r.Error == "" {
-			reachable++
-		}
-	}
+	reachable, archived := reachabilityCounts(results)
 	offline := len(filteredURLs) - reachable
 
 	if !cfg.Quiet && !cfg.JSON {
 		printReachability(reachable, len(filteredURLs), offline)
+		if archived > 0 {
+			printArchived(archived)
+		}
 	}
 
 	// --- Analyze ---
 	findings := analyzeFindings(results)
+	findings = append(findings, disallowedFindings(domain)...)
+	findings = filterBySeverity(findings, cfg.MinSeverity)
+	findings = applyDiff(cfg, findings)
+	scoreFindings(findings)
+
+	var intel *Intel
+	if !cfg.NoIntel {
+		intel = buildIntel(domain, results, findings)
+	}
 
 	// --- Output ---
-	outputResults(cfg, domain, sourceResults, filteredURLs, results, findings)
+	warn := buildWarnings(sourceResults, partialSources, f.cache.Degraded())
+	if !cfg.Quiet && !cfg.JSON {
+		withMeta, total := countWithMetadata(results)
+		printOpacity(withMeta, total, opacityHint(results))
+	}
 
-	// --- File output ---
-	if err := outputToFile(cfg, domain, sourceResults, filteredURLs, results, findings); err != nil {
+	outputResults(cfg, domain, sourceResults, filteredURLs, results, findings, intel, warn)
+
+	if err := outputToFile(cfg, domain, sourceResults, filteredURLs, results, findings, intel, warn); err != nil {
 		red.Fprintf(os.Stderr, "Error: %v\n", err)
+	}
+	if err := writeArtifacts(cfg, domain, findings, intel, filteredURLs); err != nil {
+		red.Fprintf(os.Stderr, "Error: %v\n", err)
+	}
+	notifyWebhook(cfg, f.client, domain, findings, intel)
+	if cfg.Combined {
+		accumulate(domain, filteredURLs, results, findings)
+	}
+	return len(findings)
+}
+
+// waitForSource blocks until source i has finished, showing what is holding
+// the line up once the wait becomes long enough to look like a hang.
+//
+// Reporting in registry order keeps the output stable, but it means one slow
+// source stalls every line below it: a run that streamed the first eight
+// sources then sat silent for ninety seconds before printing the remaining
+// eleven at once. The results were arriving; the screen just could not say so.
+func waitForSource(ctx context.Context, cfg *Config, done []chan struct{}, i int, all []sources.Source) {
+	select {
+	case <-done[i]:
+		return
+	case <-ctx.Done():
+		return
+	case <-time.After(3 * time.Second):
+	}
+
+	quiet := cfg.Quiet || cfg.JSON
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-done[i]:
+			if !quiet {
+				clearStatusLine()
+			}
+			return
+		case <-ctx.Done():
+			if !quiet {
+				clearStatusLine()
+			}
+			return
+		case <-ticker.C:
+			if quiet {
+				continue
+			}
+			ready := 0
+			for _, d := range done {
+				select {
+				case <-d:
+					ready++
+				default:
+				}
+			}
+			dim.Fprintf(os.Stderr, "\r  … waiting on %s (%d/%d sources done)%s",
+				truncate(all[i].Label(), 34), ready, len(done), strings.Repeat(" ", 12))
+		}
 	}
 }
 
+// clearStatusLine wipes the transient waiting line so the result that follows
+// starts on a clean row.
+func clearStatusLine() {
+	fmt.Fprintf(os.Stderr, "\r%s\r", strings.Repeat(" ", 78))
+}
+
+// discoverWithRetry runs one source with the configured retry policy.
+func discoverWithRetry(ctx context.Context, cfg *Config, src sources.Source, domain string, client *http.Client) ([]string, error) {
+	var urls []string
+	var err error
+	// Discovery sources get 3x timeout — APIs like crt.sh and Wayback
+	// return large responses that need more time than file downloads.
+	discoverTimeout := cfg.Timeout * 3
+	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
+		dctx, dcancel := context.WithTimeout(ctx, discoverTimeout)
+		urls, err = src.Discover(dctx, domain, client)
+		dcancel()
+		if err == nil {
+			return urls, nil
+		}
+		// Don't retry config errors, non-retryable errors, or an outage at the
+		// other end that waiting will not cure.
+		if _, ok := err.(*sources.ErrNeedsConfig); ok || !isRetryableError(err.Error()) ||
+			isDownstreamOutage(err.Error()) || isProviderThrottle(err.Error()) {
+			return nil, err
+		}
+		if attempt < cfg.MaxRetries {
+			wait := cfg.RetryDelay * time.Duration(attempt+1)
+			if !cfg.Quiet && !cfg.JSON {
+				dim.Fprintf(os.Stderr, "  [retry] %s failed (%v), waiting %ds...\n", src.Name(), err, int(wait.Seconds()))
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return nil, err
+			}
+		}
+	}
+	return urls, err
+}
+
+// expandWithCache wraps the expansion crawl in the discovery cache.
+func expandWithCache(ctx context.Context, cfg *Config, domain string, f *Fetcher, discovered []string) ([]string, int, bool) {
+	if cached, ok := f.cache.GetDiscovery(domain, "host-expansion"); ok {
+		sources.DiscoveredHosts() // drain, the crawl is not going to run
+		return cached, 0, true
+	}
+	urls, hosts := expandDiscoveredHosts(ctx, cfg, domain, f, discovered)
+	if len(urls) > 0 {
+		f.cache.PutDiscovery(domain, "host-expansion", urls, nil, nil)
+	}
+	return urls, hosts, false
+}
+
+// expandDiscoveredHosts crawls the subdomains that host-yielding sources found,
+// plus any host seen in a discovered URL, and returns the file URLs found.
+func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *Fetcher, discovered []string) ([]string, int) {
+	if cfg.ExpandHosts <= 0 {
+		sources.DiscoveredHosts() // drain so the next domain starts clean
+		return nil, 0
+	}
+
+	hostSet := make(map[string]bool)
+	for _, h := range sources.DiscoveredHosts() {
+		if sources.InScope(h, domain) {
+			hostSet[h] = true
+		}
+	}
+	for _, u := range discovered {
+		if parsed, err := url.Parse(u); err == nil && parsed.Host != "" {
+			h := strings.ToLower(parsed.Host)
+			if i := strings.Index(h, ":"); i >= 0 {
+				h = h[:i]
+			}
+			if sources.InScope(h, domain) {
+				hostSet[h] = true
+			}
+		}
+	}
+	// The apex is already covered by the ordinary scrape source.
+	delete(hostSet, domain)
+	if len(hostSet) == 0 {
+		return nil, 0
+	}
+
+	hosts := make([]string, 0, len(hostSet))
+	for h := range hostSet {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	// Prefer hosts whose names suggest documents.
+	sort.SliceStable(hosts, func(i, j int) bool {
+		return hostInterest(hosts[i]) > hostInterest(hosts[j])
+	})
+	if len(hosts) > cfg.ExpandHosts {
+		hosts = hosts[:cfg.ExpandHosts]
+	}
+
+	if !cfg.Quiet && !cfg.JSON {
+		printSection("Subdomain Expansion")
+		if total := len(hostSet); total > len(hosts) {
+			fmt.Fprintf(os.Stderr, "  Crawling %d of %d discovered hosts (raise --expand-hosts to cover more)...\n",
+				len(hosts), total)
+		} else {
+			fmt.Fprintf(os.Stderr, "  Crawling %d discovered hosts...\n", len(hosts))
+		}
+	}
+
+	var (
+		mu   sync.Mutex
+		out  []string
+		wg   sync.WaitGroup
+		sem  = make(chan struct{}, minInt(cfg.Workers, 10))
+		scr  = &sources.Scrape{}
+		smap = &sources.Sitemap{}
+	)
+
+	for _, h := range hosts {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(host string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			hctx, cancel := context.WithTimeout(ctx, cfg.Timeout*4)
+			defer cancel()
+
+			var found []string
+			if urls, err := scr.Discover(hctx, host, f.client); err == nil {
+				found = append(found, urls...)
+			}
+			if urls, err := smap.Discover(hctx, host, f.client); err == nil {
+				found = append(found, urls...)
+			}
+			if len(found) == 0 {
+				return
+			}
+			mu.Lock()
+			out = append(out, found...)
+			mu.Unlock()
+		}(h)
+	}
+	wg.Wait()
+
+	return out, len(hosts)
+}
+
+// hostInterest ranks subdomains by how likely they are to serve documents.
+func hostInterest(host string) int {
+	score := 0
+	for _, kw := range []string{"doc", "file", "media", "download", "static", "assets", "cdn", "intranet", "portal", "press", "investor", "careers", "hr", "support", "help", "kb", "wiki"} {
+		if strings.Contains(host, kw) {
+			score += 2
+		}
+	}
+	for _, kw := range []string{"www", "web", "public"} {
+		if strings.Contains(host, kw) {
+			score++
+		}
+	}
+	return score
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// disallowedFindings turns the paths an organisation asked crawlers to avoid
+// into findings of their own. The list is written by the target and says which
+// parts of the site it did not want seen, which is worth reporting whether or
+// not the path still serves anything.
+func disallowedFindings(domain string) []Finding {
+	paths := sources.DisallowedPaths(domain)
+	if len(paths) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []Finding
+	for _, p := range paths {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, Finding{
+			Category:   CategoryPath,
+			Severity:   SeverityInteresting,
+			Confidence: "high",
+			File:       domain + "/robots.txt",
+			Details:    map[string]string{"Value": p, "Field": "RobotsDisallow"},
+		})
+		if len(out) >= 300 {
+			break
+		}
+	}
+	return out
+}
+
+// opacityHint explains why a corpus produced nothing, when the reason is
+// visible in what was fetched.
+//
+// A modern framework that resizes images on demand re-encodes them, and the
+// metadata does not survive. Measured on one site: 32 files fetched, 31
+// of them images served through /_next/image, and every one of those stripped
+// clean. That is worth saying, because it means no amount of better discovery
+// will help and the effort belongs on documents.
+func opacityHint(results []MetadataResult) string {
+	var resized, images int
+	for _, r := range results {
+		if r.Error != "" {
+			continue
+		}
+		lower := strings.ToLower(r.URL)
+		switch {
+		case strings.Contains(lower, "/_next/image"), strings.Contains(lower, "/cdn-cgi/image"),
+			strings.Contains(lower, "/i/") && strings.Contains(lower, "?w="),
+			strings.Contains(lower, "imgix.net"), strings.Contains(lower, "/image?url="):
+			resized++
+		}
+		if ext := strings.ToLower(filepath.Ext(urlPath(r.URL))); mediaExtensions[ext] > 0 {
+			images++
+		}
+	}
+	if resized*2 >= images && resized > 3 {
+		return "images are served through a resizing endpoint, which re-encodes and strips them — target documents instead"
+	}
+	return ""
+}
+
+// countWithMetadata reports how many results carried anything beyond the HTTP
+// headers.
+func countWithMetadata(results []MetadataResult) (withMeta, total int) {
+	for _, r := range results {
+		if r.Error != "" {
+			continue
+		}
+		total++
+		for k := range r.Fields {
+			if !strings.HasPrefix(k, "HTTP") {
+				withMeta++
+				break
+			}
+		}
+	}
+	return withMeta, total
+}
+
+// buildWarnings summarises what stopped the scan from seeing everything.
+func buildWarnings(sourceResults []SourceResult, partial []string, degraded []string) *ScanWarnings {
+	w := &ScanWarnings{Truncated: partial, DegradedCacheWrites: degraded, Complete: true}
+	for _, sr := range sourceResults {
+		if sr.Err == nil {
+			continue
+		}
+		if _, ok := sr.Err.(*sources.ErrNeedsConfig); ok {
+			continue
+		}
+		switch {
+		case isProviderThrottle(sr.Err.Error()):
+			w.Throttled = append(w.Throttled, sr.Name)
+		case isDownstreamOutage(sr.Err.Error()):
+			w.Unavailable = append(w.Unavailable, sr.Name)
+		}
+	}
+	if len(w.Throttled) > 0 || len(w.Unavailable) > 0 || len(w.Truncated) > 0 || len(w.DegradedCacheWrites) > 0 {
+		w.Complete = false
+	}
+	return w
+}
+
+// reachabilityCounts reports how many URLs produced bytes, and how many of
+// those came from the archive rather than the live host.
+func reachabilityCounts(results []MetadataResult) (reachable, archived int) {
+	for _, r := range results {
+		if r.Error == "" && r.URL != "" {
+			reachable++
+			if r.Archived {
+				archived++
+			}
+		}
+	}
+	return reachable, archived
+}
+
+// filterBySeverity drops findings below the configured threshold.
+func filterBySeverity(findings []Finding, min Severity) []Finding {
+	if severityRank[min] == 0 {
+		return findings
+	}
+	var out []Finding
+	for _, f := range findings {
+		if severityRank[f.Severity] >= severityRank[min] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // extractAll runs metadata extraction concurrently using a worker pool.
-func extractAll(ctx context.Context, urls []string, client *http.Client, workers int, timeout time.Duration, maxRetries int, retryDelay time.Duration, bar ProgressBar) []MetadataResult {
+func extractAll(ctx context.Context, cfg *Config, urls []string, f *Fetcher, bar ProgressBar) []MetadataResult {
 	results := make([]MetadataResult, len(urls))
+	// Seed every slot so that a cancelled scan reports un-run URLs as
+	// un-run rather than as successful fetches.
+	for i, u := range urls {
+		results[i] = MetadataResult{URL: u, Error: "not attempted"}
+	}
+
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, workers)
+	var streamMu sync.Mutex
+	sem := make(chan struct{}, cfg.Workers)
 
 	for i, u := range urls {
 		if ctx.Err() != nil {
@@ -384,7 +1048,13 @@ func extractAll(ctx context.Context, urls []string, client *http.Client, workers
 				return
 			}
 
-			results[idx] = extractMetadata(fileURL, client, timeout, maxRetries, retryDelay)
+			res := extractMetadata(ctx, f, fileURL)
+			results[idx] = res
+			if cfg.Stream && res.Error == "" && len(res.Fields) > 0 {
+				streamMu.Lock()
+				emitStreamRecord(res)
+				streamMu.Unlock()
+			}
 			bar.Add(1)
 		}(i, u)
 	}
@@ -393,18 +1063,39 @@ func extractAll(ctx context.Context, urls []string, client *http.Client, workers
 	return results
 }
 
-// dedup removes duplicate URLs.
+// dedup removes duplicate URLs. Trimming a trailing slash is not enough on
+// its own: passive sources routinely return the same file as http and https,
+// with a mixed-case host, or with a fragment, and each variant would otherwise
+// be downloaded separately.
 func dedup(urls []string) []string {
 	seen := make(map[string]bool, len(urls))
 	var unique []string
 	for _, u := range urls {
-		normalized := strings.TrimRight(u, "/")
-		if !seen[normalized] {
-			seen[normalized] = true
+		key := normalizeURLKey(u)
+		if !seen[key] {
+			seen[key] = true
 			unique = append(unique, u)
 		}
 	}
 	return unique
+}
+
+// normalizeURLKey builds the identity used for deduplication. The query string
+// is preserved because it frequently selects which file is served.
+func normalizeURLKey(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(raw, "/"))
+	}
+	host := strings.ToLower(u.Host)
+	host = strings.TrimSuffix(host, ":80")
+	host = strings.TrimSuffix(host, ":443")
+	path := strings.TrimRight(u.Path, "/")
+	key := host + path
+	if u.RawQuery != "" {
+		key += "?" + u.RawQuery
+	}
+	return key
 }
 
 // filterByExtension keeps only URLs with matching file extensions.
@@ -423,6 +1114,15 @@ func filterByExtension(urls []string, exts []string) []string {
 		ext := strings.ToLower(filepath.Ext(urlPath(u)))
 		if extSet[ext] {
 			filtered = append(filtered, u)
+			continue
+		}
+		// A modern site serves images through a resizing endpoint with no
+		// extension at all. Where the archive recorded what it actually
+		// received, believe that over the URL's name.
+		if c, ok := sources.CaptureFor(u); ok {
+			if byMime := mimeToExt(c.MimeType); byMime != "" && extSet[byMime] {
+				filtered = append(filtered, u)
+			}
 		}
 	}
 	return filtered
@@ -472,7 +1172,6 @@ func cleanDomain(d string) string {
 	return d
 }
 
-
 // dedupDomains removes duplicate domains preserving order.
 func dedupDomains(domains []string) []string {
 	seen := make(map[string]bool, len(domains))
@@ -489,15 +1188,24 @@ func dedupDomains(domains []string) []string {
 
 // readURLsFromFile reads URLs from a file, one per line.
 func readURLsFromFile(path string) []string {
-	f, err := os.Open(path)
-	if err != nil {
-		red.Fprintf(os.Stderr, "Error: cannot open URLs file: %v\n", err)
-		os.Exit(1)
+	var f *os.File
+	if path == "-" {
+		// Lets URLs stream straight in from another recon tool:
+		//   gau target.com | exifray -u -
+		f = os.Stdin
+	} else {
+		var err error
+		f, err = os.Open(path)
+		if err != nil {
+			red.Fprintf(os.Stderr, "Error: cannot open URLs file: %v\n", err)
+			os.Exit(1)
+		}
+		defer f.Close()
 	}
-	defer f.Close()
 
 	var urls []string
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line != "" && !strings.HasPrefix(line, "#") {
@@ -508,12 +1216,15 @@ func readURLsFromFile(path string) []string {
 }
 
 // processURLs handles direct URL input mode (skips discovery).
-func processURLs(ctx context.Context, cfg *Config, urls []string, client *http.Client) {
+func processURLs(ctx context.Context, cfg *Config, urls []string, f *Fetcher) int {
 	// Filter by extension
 	filteredURLs := filterByExtension(urls, cfg.Extensions)
 	if len(filteredURLs) == 0 {
 		// If no extension filter matches, use all URLs as-is
 		filteredURLs = urls
+	}
+	if cfg.Limit > 0 && len(filteredURLs) > cfg.Limit {
+		filteredURLs = filteredURLs[:cfg.Limit]
 	}
 
 	label := "direct-urls"
@@ -529,6 +1240,13 @@ func processURLs(ctx context.Context, cfg *Config, urls []string, client *http.C
 		}
 	}
 
+	if cfg.URLsOnly {
+		for _, u := range filteredURLs {
+			fmt.Println(u)
+		}
+		return len(filteredURLs)
+	}
+
 	if !cfg.Quiet && !cfg.JSON {
 		printSection("Metadata Extraction")
 		fmt.Fprintf(os.Stderr, "  Processing %d URLs (direct mode)...\n", len(filteredURLs))
@@ -541,28 +1259,37 @@ func processURLs(ctx context.Context, cfg *Config, urls []string, client *http.C
 		bar = newNoopBar()
 	}
 
-	results := extractAll(ctx, filteredURLs, client, cfg.Workers, cfg.Timeout, cfg.MaxRetries, cfg.RetryDelay, bar)
+	results := extractAll(ctx, cfg, filteredURLs, f, bar)
 	bar.Finish()
 
-	// Count reachable vs failed
-	reachable := 0
-	for _, r := range results {
-		if r.Error == "" {
-			reachable++
-		}
-	}
+	reachable, archived := reachabilityCounts(results)
 	offline := len(filteredURLs) - reachable
 
 	if !cfg.Quiet && !cfg.JSON {
 		printReachability(reachable, len(filteredURLs), offline)
+		if archived > 0 {
+			printArchived(archived)
+		}
 	}
 
-	findings := analyzeFindings(results)
+	findings := filterBySeverity(analyzeFindings(results), cfg.MinSeverity)
+	findings = applyDiff(cfg, findings)
+	scoreFindings(findings)
 
-	outputResults(cfg, label, nil, filteredURLs, results, findings)
-	if err := outputToFile(cfg, label, nil, filteredURLs, results, findings); err != nil {
+	var intel *Intel
+	if !cfg.NoIntel {
+		intel = buildIntel(label, results, findings)
+	}
+
+	outputResults(cfg, label, nil, filteredURLs, results, findings, intel, nil)
+	if err := outputToFile(cfg, label, nil, filteredURLs, results, findings, intel, nil); err != nil {
 		red.Fprintf(os.Stderr, "Error: %v\n", err)
 	}
+	if err := writeArtifacts(cfg, label, findings, intel, filteredURLs); err != nil {
+		red.Fprintf(os.Stderr, "Error: %v\n", err)
+	}
+	notifyWebhook(cfg, f.client, label, findings, intel)
+	return len(findings)
 }
 
 // parseExtensions splits a comma-separated extension string.

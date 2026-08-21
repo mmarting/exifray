@@ -20,13 +20,7 @@ func (h *HackerTarget) Label() string { return "HackerTarget" }
 func (h *HackerTarget) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	apiURL := fmt.Sprintf("https://api.hackertarget.com/pagelinks/?q=%s", domain)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; exifray/1.0)")
-
-	resp, err := client.Do(req)
+	resp, err := doRequest(ctx, client, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

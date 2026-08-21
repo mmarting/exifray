@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 )
 
 func init() { Register(&VirusTotal{}) }
@@ -30,69 +31,72 @@ func (v *VirusTotal) Discover(ctx context.Context, domain string, client *http.C
 		if ctx.Err() != nil {
 			break
 		}
-
-		apiURL := fmt.Sprintf("https://www.virustotal.com/api/v3/domains/%s/urls?limit=40", domain)
-		if cursor != "" {
-			apiURL += "&cursor=" + cursor
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+		urls, next, err := v.fetchPage(ctx, client, apiKey, domain, cursor)
 		if err != nil {
-			return allURLs, err
-		}
-		req.Header.Set("x-apikey", apiKey)
-		req.Header.Set("Accept", "application/json")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return allURLs, err
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			return allURLs, fmt.Errorf("invalid API key (HTTP %d)", resp.StatusCode)
-		}
-		if resp.StatusCode == 429 {
-			return allURLs, fmt.Errorf("rate limited (HTTP 429)")
-		}
-		if resp.StatusCode != http.StatusOK {
-			return allURLs, fmt.Errorf("HTTP %d", resp.StatusCode)
-		}
-
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
-		if err != nil {
-			return allURLs, err
-		}
-
-		var result struct {
-			Data []struct {
-				Attributes struct {
-					URL string `json:"url"`
-				} `json:"attributes"`
-			} `json:"data"`
-			Links struct {
-				Next string `json:"next"`
-			} `json:"links"`
-			Meta struct {
-				Cursor string `json:"cursor"`
-			} `json:"meta"`
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return allURLs, err
-		}
-
-		for _, d := range result.Data {
-			if d.Attributes.URL != "" {
-				allURLs = append(allURLs, d.Attributes.URL)
+			if len(allURLs) == 0 {
+				return nil, err
 			}
-		}
-
-		if result.Meta.Cursor == "" || len(result.Data) == 0 {
 			break
 		}
-		cursor = result.Meta.Cursor
+		allURLs = append(allURLs, urls...)
+		if next == "" || len(urls) == 0 {
+			break
+		}
+		cursor = next
 	}
 
 	return allURLs, nil
+}
+
+// fetchPage retrieves one page, closing its body before returning.
+func (v *VirusTotal) fetchPage(ctx context.Context, client *http.Client, apiKey, domain, cursor string) ([]string, string, error) {
+	apiURL := fmt.Sprintf("https://www.virustotal.com/api/v3/domains/%s/urls?limit=40", url.PathEscape(domain))
+	if cursor != "" {
+		apiURL += "&cursor=" + url.QueryEscape(cursor)
+	}
+
+	resp, err := doRequest(ctx, client, apiURL, map[string]string{
+		"x-apikey": apiKey,
+		"Accept":   "application/json",
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return nil, "", fmt.Errorf("invalid API key (HTTP %d)", resp.StatusCode)
+	case resp.StatusCode == 429:
+		return nil, "", fmt.Errorf("rate limited (HTTP 429)")
+	case resp.StatusCode != http.StatusOK:
+		return nil, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+	if err != nil {
+		return nil, "", err
+	}
+
+	var result struct {
+		Data []struct {
+			Attributes struct {
+				URL string `json:"url"`
+			} `json:"attributes"`
+		} `json:"data"`
+		Meta struct {
+			Cursor string `json:"cursor"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, "", err
+	}
+
+	var urls []string
+	for _, d := range result.Data {
+		if d.Attributes.URL != "" {
+			urls = append(urls, d.Attributes.URL)
+		}
+	}
+	return urls, result.Meta.Cursor, nil
 }
