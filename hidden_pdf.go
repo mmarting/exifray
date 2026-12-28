@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -476,7 +477,11 @@ type pdfState struct {
 	stroke      float64
 	fillSpace   string
 	strokeSpace string
-	opaque      bool
+	opaque      bool // none of the three below
+	seeThrough  bool
+	blended     bool
+	masked      bool
+	inFaint     bool // inside a group that is itself not opaque
 	lineWidth   float64
 	clip        pdfBox
 	clipOdd     bool // the clip is not a rectangle
@@ -740,11 +745,15 @@ func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
 			if len(args) > 0 {
 				gs := d.sub(d.sub(res, "ExtGState"), args[0].text)
 				if v := d.numbers(pdfRawValue(gs, "ca")); len(v) == 1 {
-					st.opaque = v[0] > 0.9
+					st.seeThrough = v[0] <= 0.9
 				}
-				if bm := string(bytes.TrimSpace(pdfRawValue(gs, "BM"))); bm != "" && bm != "/Normal" && bm != "/Compatible" {
-					st.opaque = false
+				if bm := string(bytes.TrimSpace(pdfRawValue(gs, "BM"))); bm != "" {
+					st.blended = bm != "/Normal" && bm != "/Compatible"
 				}
+				if m := string(bytes.TrimSpace(pdfRawValue(gs, "SMask"))); m != "" {
+					st.masked = m != "/None"
+				}
+				st.opaque = !st.seeThrough && !st.blended && !st.masked && !st.inFaint
 			}
 
 		case "g", "rg", "k":
@@ -891,6 +900,9 @@ func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
 				p.boxes = append(p.boxes, b)
 			case "/Form":
 				in := st
+				// What a transparent group paints is transparent too, even
+				// when the group sets its own opacity to full.
+				in.inFaint = !st.opaque
 				if m := d.numbers(pdfRawValue(dict, "Matrix")); len(m) == 6 {
 					in.ctm = pdfMatrix{m[0], m[1], m[2], m[3], m[4], m[5]}.mul(in.ctm)
 				}
@@ -1267,18 +1279,29 @@ func extractHiddenPDF(data []byte, result *MetadataResult) {
 
 	where := pageList(pagesHit)
 	report := func(parts []string, sees, has string) {
-		total := 0
+		// The footer of a template is the same on every page and counts once.
+		var once []string
+		seen := map[string]bool{}
+		total, telling := 0, 0
 		for _, s := range parts {
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			once = append(once, s)
 			total += len([]rune(s))
+			if !plainDate.MatchString(s) {
+				telling += len([]rune(s))
+			}
 		}
 		if total < minCoveredRunes {
 			return
 		}
-		it, ok := textItem(hiddenCovered, sees, has, parts)
+		it, ok := textItem(hiddenCovered, sees, has, once)
 		if !ok {
 			return
 		}
-		if it.Severity == SeverityInfo && total >= 12 {
+		if it.Severity == SeverityInfo && telling >= 12 {
 			it.Severity = SeverityInteresting
 		}
 		addHidden(result, it)
@@ -1286,6 +1309,10 @@ func extractHiddenPDF(data []byte, result *MetadataResult) {
 	report(lines, plural(boxes, "black box", "black boxes")+" on "+where, "%d characters of text under it, not removed")
 	report(marks, "text on "+where, "%d characters marked for redaction, and the redaction was never applied")
 }
+
+// plainDate matches a text that is only a date or a page number, which is what
+// a template covers to write a new one on top.
+var plainDate = regexp.MustCompile(`(?i)^(?:(?:page|p\.?)?\s*\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?|\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|ene|gen|f[eéè]b|mar|mär|a[pbv]r|ma[iygj]|mei|jun|juin|giu|jul|juil|lug|a[uog]|sep|set|o[ckt]t|out|nov|d[eéi][cz])\pL{0,7}\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:19|20)\d{2})$`)
 
 func pageList(pages []int) string {
 	sort.Ints(pages)

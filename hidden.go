@@ -177,7 +177,12 @@ func dataKinds(columns, values []string, rows int) []string {
 	emails, phones := map[string]bool{}, map[string]bool{}
 	for _, v := range values {
 		for _, m := range hiddenEmailRe.FindAllString(v, 50) {
-			emails[strings.ToLower(m)] = true
+			// In a sheet, an address inside a long text is a help desk in the
+			// instructions of a form, and "name@xxx.com" is an example.
+			if m = strings.ToLower(m); rows > 0 && len(v) > 150 || strings.Contains(m, "xxx") {
+				continue
+			}
+			emails[m] = true
 		}
 		for _, m := range hiddenPhoneRe.FindAllString(v, 50) {
 			phones[m] = true

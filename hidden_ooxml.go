@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Hidden content of .xlsx, .pptx and .docx packages.
@@ -224,8 +226,9 @@ func (p *ooxmlPackage) sharedStrings(rels map[string]relation) []string {
 // text holds the formulas of its drop-down lists.
 func readSheet(data []byte, s *bookSheet, shared []string, budget *int) (lists string) {
 	s.hiddenRows, s.hiddenCols = map[int]bool{}, map[int]bool{}
-	row, col, typ, zeroHeight := 0, 0, "", false
+	row, col, typ, zeroHeight, calc := 0, 0, "", false, false
 	var formulas strings.Builder
+	perCol := map[int]int{}
 
 	walkXML(data, func(e xml.StartElement, d *xml.Decoder) bool {
 		switch e.Name.Local {
@@ -255,7 +258,7 @@ func readSheet(data []byte, s *bookSheet, shared []string, budget *int) (lists s
 			if r, c, ok := parseCellRef(attr(e, "r")); ok {
 				row, col = r, c
 			}
-			typ = attr(e, "t")
+			typ, calc = attr(e, "t"), false
 		case "v":
 			v := elementText(d, "")
 			if typ == "s" {
@@ -268,21 +271,27 @@ func readSheet(data []byte, s *bookSheet, shared []string, budget *int) (lists s
 			if typ == "b" || typ == "e" || strings.TrimSpace(v) == "" {
 				break
 			}
-			s.cells = append(s.cells, bookCell{row, col, v})
+			s.cells = append(s.cells, bookCell{row, col, v, calc})
 			*budget--
 		case "is":
 			if v := elementText(d, "rPh"); strings.TrimSpace(v) != "" {
-				s.cells = append(s.cells, bookCell{row, col, v})
+				s.cells = append(s.cells, bookCell{row, col, v, calc})
 				*budget--
 			}
 		case "filterColumn":
 			s.filtered = true
 		case "formula1", "f":
 			// Drop-down lists use formula1, or xm:f in newer files.
+			t := elementText(d, "")
 			if e.Name.Local == "f" && e.Name.Space != "xm" && !strings.Contains(e.Name.Space, "excel/2006/main") {
-				break
+				calc = true
+				// The formulas of a column are all alike, a few of each are enough.
+				if !strings.Contains(t, "!") || col < 0 || perCol[col] >= 50 {
+					break
+				}
+				perCol[col]++
 			}
-			formulas.WriteString(elementText(d, ""))
+			formulas.WriteString(t)
 			formulas.WriteByte('\n')
 		}
 		return *budget > 0
@@ -364,7 +373,8 @@ func (p *ooxmlPackage) readBook() *book {
 	return b
 }
 
-// markLookups finds the hidden sheets that only feed a drop-down list.
+// markLookups finds the hidden sheets that feed the drop-down lists and the
+// formulas of the visible ones.
 func (b *book) markLookups(formulas string, defined map[string]string) {
 	if formulas == "" {
 		return
@@ -380,8 +390,16 @@ func (b *book) markLookups(formulas string, defined map[string]string) {
 			continue
 		}
 		n := strings.ToLower(s.name)
-		if strings.Contains(text, n+"!") || strings.Contains(text, n+"'!") {
-			s.lookup = true
+		s.lookup = strings.Contains(text, "'"+n+"'!")
+		for rest := text; !s.lookup; {
+			i := strings.Index(rest, n+"!")
+			if i < 0 {
+				break
+			}
+			// "Total!A1" does not name a sheet called "L".
+			before, _ := utf8.DecodeLastRuneInString(rest[:i])
+			s.lookup = i == 0 || !unicode.IsLetter(before) && !unicode.IsDigit(before) && before != '_' && before != '.'
+			rest = rest[i+len(n)+1:]
 		}
 	}
 }
@@ -478,7 +496,7 @@ func (p *ooxmlPackage) readExternal(name string) *bookTable {
 			row, _ = strconv.Atoi(attr(e, "r"))
 		case "v":
 			if v := elementText(d, ""); strings.TrimSpace(v) != "" {
-				cells = append(cells, bookCell{n*10000000 + row, 0, v})
+				cells = append(cells, bookCell{row: n*10000000 + row, text: v})
 			}
 		}
 		return len(cells) < maxTableCells

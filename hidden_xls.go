@@ -255,7 +255,7 @@ func readXLSSheet(b []byte, off int, s *bookSheet, shared []string, budget *int)
 	u16 := func(d []byte, i int) int { return int(binary.LittleEndian.Uint16(d[i:])) }
 	add := func(row, col int, v string) {
 		if strings.TrimSpace(v) != "" {
-			s.cells = append(s.cells, bookCell{row + 1, col + 1, v})
+			s.cells = append(s.cells, bookCell{row: row + 1, col: col + 1, text: v})
 			*budget--
 		}
 	}
@@ -433,7 +433,7 @@ func readODS(content []byte) *book {
 			col++
 			t := strings.TrimSpace(elementText(d, "annotation"))
 			if t != "" {
-				s.cells = append(s.cells, bookCell{row, col, t})
+				s.cells = append(s.cells, bookCell{row: row, col: col, text: t})
 				budget--
 			}
 			col += n - 1

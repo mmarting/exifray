@@ -13,6 +13,7 @@ import (
 type bookCell struct {
 	row, col int
 	text     string
+	formula  bool
 }
 
 type bookSheet struct {
@@ -23,8 +24,8 @@ type bookSheet struct {
 	hiddenRows map[int]bool
 	hiddenCols map[int]bool
 	filtered   bool // the rows are hidden by a filter
-	// lookup is set when a visible sheet offers this one as a drop-down list,
-	// so the reader does get to see its values.
+	// lookup is set when a visible sheet offers this one as a drop-down list
+	// or takes values from it, so the reader does get to see some of it.
 	lookup bool
 }
 
@@ -125,6 +126,17 @@ func looksNumeric(s string) bool {
 	return true
 }
 
+// mostlyFormulas is true for helper cells, calculated from the ones in view.
+func mostlyFormulas(cells []bookCell) bool {
+	n := 0
+	for _, c := range cells {
+		if c.formula {
+			n++
+		}
+	}
+	return n*2 > len(cells)
+}
+
 func countRows(cells []bookCell) int {
 	rows := map[int]bool{}
 	for _, c := range cells {
@@ -221,7 +233,7 @@ func (b *book) hiddenItems() []HiddenItem {
 			if s.filtered {
 				label = plural(n, "row", "rows") + " left out by a filter"
 			}
-			add(hiddenRows, onSheet, label, titles, cellTexts(inRows), n, false)
+			add(hiddenRows, onSheet, label, titles, cellTexts(inRows), n, mostlyFormulas(inRows))
 		}
 		if len(inCols) > 0 {
 			cols := map[int]bool{}
@@ -229,7 +241,7 @@ func (b *book) hiddenItems() []HiddenItem {
 				cols[c.col] = true
 			}
 			add(hiddenColumns, onSheet, plural(len(cols), "hidden column", "hidden columns"),
-				colTitles, cellTexts(inCols), countRows(inCols), false)
+				colTitles, cellTexts(inCols), countRows(inCols), mostlyFormulas(inCols))
 		}
 	}
 

@@ -188,7 +188,7 @@ endobj
 << /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>
 endobj
 3 0 obj
-<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [%s] /Resources << /Font << /F1 4 0 R >> /ExtGState << /Soft << /ca 0.3 >> >> >> >>
+<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [%s] /Resources << /Font << /F1 4 0 R >> /ExtGState << /Soft << /ca 0.3 >> /Full << /ca 1 /BM /Normal /SMask /None >> /Mask << /SMask << /S /Luminosity >> >> >> /XObject << /Fm 8 0 R >> >> >>
 endobj
 4 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 32 /Widths [600] >>
@@ -208,6 +208,12 @@ trailer
 endobj
 7 0 obj
 << /Type /Annot /Subtype /Redact /Rect [95 695 400 715] >>
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Length 34 >>
+stream
+/Full gs 0 g 95 695 305 20 re f   
+endstream
 endobj`))
 }
 
@@ -231,6 +237,10 @@ func TestCoveredText(t *testing.T) {
 		"box somewhere else":        {text + "0 g 95 495 305 20 re f", "", false},
 		"white text on a dark band": {"0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 		"box clipped out":           {text + "q 0 0 50 50 re W n 0 g 95 695 305 20 re f Q", "", false},
+		"box in a form":             {text + "/Fm Do", "", true},
+		"box in a transparent form": {text + "q /Soft gs /Fm Do Q", "", false},
+		"box behind a soft mask":    {text + "q /Mask gs 0 g 95 695 305 20 re f Q", "", false},
+		"mask taken away again":     {text + "/Mask gs /Full gs 0 g 95 695 305 20 re f", "", true},
 		"box under an image":        {text + "0 g 95 695 305 20 re f 1 g 95 695 305 20 re f", "", false},
 		"gradient over a black box": {"0 g 95 695 305 20 re f 0.8 g 95 695 305 4 re f 95 699 305 4 re f 95 703 305 4 re f 95 707 305 8 re f 0 g\n" + text, "", false},
 		"dark blue cover":           {text + "0 0.1 0.4 rg 95 695 305 20 re f", "", false},
@@ -524,5 +534,53 @@ func TestNamesThatAreNotPeopleOrPrinters(t *testing.T) {
 		if paperSize.MatchString(form) != paper {
 			t.Errorf("paper size %q = %v", form, !paper)
 		}
+	}
+}
+
+func TestCoveredDateIsMinor(t *testing.T) {
+	line := func(y int, text string) string {
+		return fmt.Sprintf("BT /F1 12 Tf 100 %d Td (%s) Tj ET 0 g 95 %d 305 20 re f\n", y, text, y-5)
+	}
+	got := hiddenOf(pagePDF(line(700, "9 March 2021")+line(600, "9 March 2021")+line(500, "9 March 2021"), ""))
+	if len(got) != 1 || got[0].Severity != SeverityInfo || got[0].Count != 12 {
+		t.Errorf("the date of a template: %+v", got)
+	}
+	got = hiddenOf(pagePDF(line(700, "Laura Example")+line(600, "Laura Example"), ""))
+	if len(got) != 1 || got[0].Severity != SeverityInteresting {
+		t.Errorf("a name on every page: %+v", got)
+	}
+	for text, want := range map[string]bool{"9 March 2021": true, "December 12, 2024": true, "12/03/2021": true, "Page 3 of 10": true, "17": true,
+		"3 de marzo": false, "Laura 2021": false, "41200 EUR": false} {
+		if plainDate.MatchString(text) != want {
+			t.Errorf("date %q = %v", text, !want)
+		}
+	}
+}
+
+func TestHelperCellsAreMinor(t *testing.T) {
+	// The hidden sheet feeds a formula of the visible one.
+	form := `<sheetData><row r="1"><c r="A1"><f>VLOOKUP(B1,Tables!A1:B3,2)</f><v>7</v></c></row></sheetData>`
+	var rows strings.Builder
+	for i := 1; i <= 120; i++ {
+		rows.WriteString(row(i, "", fmt.Sprintf("Alloy %d", i), fmt.Sprintf("%d.5", i)))
+	}
+	table := "<sheetData>" + rows.String() + "</sheetData>"
+	got := hiddenOf(zipOf(t, workbook("Tables", "hidden", form, table)))
+	if len(got) != 1 || got[0].Severity != SeverityInfo {
+		t.Errorf("a table for a formula: %+v", got)
+	}
+	got = hiddenOf(zipOf(t, workbook("L", "hidden", strings.Replace(form, "Tables!", "Total!", 1), table)))
+	if len(got) != 1 || got[0].Severity != SeverityInteresting {
+		t.Errorf("another sheet is the one used: %+v", got)
+	}
+	// It feeds a formula and has salaries: that one does count.
+	got = hiddenOf(zipOf(t, workbook("Staff", "hidden", strings.Replace(form, "Tables!", "Staff!", 1), staff())))
+	if len(got) != 1 || got[0].Severity != SeverityNotable {
+		t.Errorf("salaries behind a formula: %+v", got)
+	}
+
+	help := strings.Repeat("Fill in every field of the form and send it back. ", 4)
+	if k := dataKinds(nil, []string{help + "a@example.org", help + "b@example.org", help + "c@example.org", "you@examplexxx.com"}, 4); len(k) != 0 {
+		t.Errorf("help desk addresses: %v", k)
 	}
 }
