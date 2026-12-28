@@ -24,7 +24,8 @@ const (
 	maxPDFOps       = 4000000
 	maxPDFGlyphs    = 1500000
 	maxFormDepth    = 6
-	darkLuminance   = 0.25
+	darkLevel       = 0.25
+	maxBoxShare     = 0.4 // of the page; anything bigger is a background
 	unknownColor    = -1.0
 	minCoveredRunes = 4
 )
@@ -48,11 +49,13 @@ func (m pdfMatrix) at(x, y float64) (float64, float64) {
 type pdfBox struct {
 	x0, y0, x1, y1 float64
 	order          int
-	color          float64 // luminance, or unknownColor
+	color          float64 // how light it is, or unknownColor
 	redactMark     bool
 }
 
 func (b pdfBox) has(x, y float64) bool { return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 }
+
+func (b pdfBox) area() float64 { return (b.x1 - b.x0) * (b.y1 - b.y0) }
 
 func boxAround(xs, ys []float64) pdfBox {
 	b := pdfBox{x0: math.Inf(1), y0: math.Inf(1), x1: math.Inf(-1), y1: math.Inf(-1)}
@@ -496,16 +499,16 @@ type pdfPage struct {
 	fonts  map[string]*pdfFont
 }
 
-// colorOf turns the operands of a color into a luminance.
+// colorOf says how light a color is, from its strongest channel: black is 0,
+// and a dark blue or a dark red cover is not black.
 func colorOf(n []float64) float64 {
 	switch len(n) {
 	case 1:
 		return n[0]
 	case 3:
-		return 0.299*n[0] + 0.587*n[1] + 0.114*n[2]
+		return max(n[0], n[1], n[2])
 	case 4:
-		k := 1 - n[3]
-		return 0.299*(1-n[0])*k + 0.587*(1-n[1])*k + 0.114*(1-n[2])*k
+		return (1 - min(n[0], n[1], n[2])) * (1 - n[3])
 	}
 	return unknownColor
 }
@@ -595,7 +598,7 @@ func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
 					b, color = boxAround(q.xs, q.ys), unknownColor
 				}
 				if !st.opaque || st.clipOdd {
-					if st.fill >= 0 && st.fill < darkLuminance {
+					if st.fill >= 0 && st.fill < darkLevel {
 						color = unknownColor
 					}
 					if !st.opaque {
@@ -1053,7 +1056,7 @@ func (d *pdfDoc) annotationBoxes(page []byte) []pdfBox {
 		default:
 			continue
 		}
-		if b.color >= 0 && b.color < darkLuminance {
+		if b.color >= 0 && b.color < darkLevel {
 			out = append(out, b)
 		}
 	}
@@ -1069,9 +1072,16 @@ type coveredLine struct {
 
 // covered returns the lines of text that a dark box hides, and how many boxes
 // there are.
-func (p *pdfPage) covered(top []pdfBox) ([]coveredLine, int) {
+func (p *pdfPage) covered(top []pdfBox, page pdfBox) ([]coveredLine, int) {
 	all := append(append([]pdfBox(nil), p.boxes...), top...)
-	dark := func(c float64) bool { return c >= 0 && c < darkLuminance }
+	if area := page.area(); area > 0 && !math.IsInf(area, 0) {
+		for i := range all {
+			if all[i].area() > maxBoxShare*area {
+				all[i].color = unknownColor
+			}
+		}
+	}
+	dark := func(c float64) bool { return c >= 0 && c < darkLevel }
 	any := false
 	for _, b := range all {
 		if dark(b.color) {
@@ -1233,7 +1243,7 @@ func extractHiddenPDF(data []byte, result *MetadataResult) {
 			clip = boxAround([]float64{m[0], m[2]}, []float64{m[1], m[3]})
 		}
 		p.run(content, pg.res, pdfState{ctm: pdfIdentity, opaque: true, lineWidth: 1, scale: 1, clip: clip}, 0)
-		found, n := p.covered(doc.annotationBoxes(pg.dict))
+		found, n := p.covered(doc.annotationBoxes(pg.dict), clip)
 		if len(found) == 0 {
 			continue
 		}

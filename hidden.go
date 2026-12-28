@@ -247,32 +247,28 @@ func severityOf(data []string, count int) Severity {
 // maskValue keeps the shape of a value and hides its content: the first letter
 // of each word stays, the rest of the letters and all the digits go.
 func maskValue(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	var b strings.Builder
-	n, inWord := 0, false
-	for _, r := range s {
-		if n >= maxSampleWidth {
-			b.WriteRune('…')
-			break
-		}
-		n++
-		switch {
-		case unicode.IsDigit(r):
-			b.WriteRune('•')
-			inWord = true
-		case unicode.IsLetter(r):
-			if inWord {
+	words := strings.Fields(s)
+	masked := make([]string, 0, len(words))
+	single := func(i int) bool { return i >= 0 && i < len(words) && len([]rune(words[i])) == 1 }
+	for i, w := range words {
+		var b strings.Builder
+		inWord := single(i) && single(i-1) // t i t l e s  w r i t t e n  l i k e  t h i s
+		for _, r := range w {
+			switch {
+			case unicode.IsDigit(r), unicode.IsLetter(r) && inWord:
 				b.WriteRune('•')
-			} else {
+				inWord = true
+			case unicode.IsLetter(r):
 				b.WriteRune(r)
 				inWord = true
+			default:
+				b.WriteRune(r)
+				inWord = false
 			}
-		default:
-			b.WriteRune(r)
-			inWord = false
 		}
+		masked = append(masked, b.String())
 	}
-	return b.String()
+	return truncateRunes(strings.Join(masked, " "), maxSampleWidth)
 }
 
 // sampleOf picks a few values for the output. The most telling ones go first.

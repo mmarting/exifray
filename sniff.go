@@ -78,13 +78,6 @@ func sniffFormat(data []byte) string {
 	return ""
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // mimeToExt maps the archive's recorded content type to an extension, for
 // deciding whether a URL is worth fetching before anything is downloaded.
 func mimeToExt(mime string) string {

@@ -128,6 +128,16 @@ func TestHiddenRowsAndColumns(t *testing.T) {
 	}
 }
 
+func TestMaskValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"laura@example.org": "l••••@e••••••.o••", "41200": "•••••", "Laura  Example": "L•••• E••••••", "S A M P L E": "S • • • • •",
+	} {
+		if got := maskValue(in); got != want {
+			t.Errorf("maskValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestHiddenPivotData(t *testing.T) {
 	f := workbook("Other", "", "<sheetData>"+row(1, "", "Total", "3")+"</sheetData>", "<sheetData/>")
 	f["xl/pivotCache/pivotCacheDefinition1.xml"] = `<pivotCacheDefinition xmlns:r="r" r:id="rId1"><cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="Deleted"/></cacheSource>` +
@@ -221,6 +231,8 @@ func TestCoveredText(t *testing.T) {
 		"white text on a dark band": {"0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 		"box clipped out":           {text + "q 0 0 50 50 re W n 0 g 95 695 305 20 re f Q", "", false},
 		"box under an image":        {text + "0 g 95 695 305 20 re f 1 g 95 695 305 20 re f", "", false},
+		"dark blue cover":           {text + "0 0.1 0.4 rg 95 695 305 20 re f", "", false},
+		"black page":                {text + "0 g 0 0 600 800 re f", "", false},
 		"also in the next line":     {text + "0 g 95 695 305 20 re f BT /F1 12 Tf 100 600 Td (Laura Example, Sample Street) Tj ET", "", false},
 		"title with a shadow":       {text + "0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 	} {
