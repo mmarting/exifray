@@ -315,16 +315,42 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
+// titleWord matches the words that column titles are made of.
+var titleWord = regexp.MustCompile(`(?i)(^|[^\pL])(` +
+	`(sur|last|first|full|user|file|host|company)?name|e-?mail|mail|phone|mobile|date|day|month|year|quarter|period|time|start|end|id|code|number|num|no|nr|ref|reference|` +
+	`price|pricing|cost|total|subtotal|amount|sum|budget|revenue|sales|margin|discount|tax|vat|currency|rate|salary|wage|bonus|fee|balance|msrp|list|` +
+	`item|product|part|sku|model|description|desc|details|type|category|class|group|size|unit|units|qty|quantity|weight|color|version|` +
+	`customer|client|supplier|vendor|contact|employee|staff|manager|owner|author|role|position|title|job|department|dept|team|office|location|site|` +
+	`address|street|city|state|region|country|zip|postcode|postal|status|priority|notes?|comments?|remarks?|source|url|link|key|value|user|login|password|account|iban|bank|` +
+	`headcount|people|count|score|percent|share|project|task|action|due|created|updated|approved|` +
+	`nombre|apellidos?|correo|tel[eé]fono|fecha|d[ií]a|mes|a[nñ]o|c[oó]digo|n[uú]mero|precio|coste|importe|cantidad|producto|descripci[oó]n|tipo|cliente|proveedor|puesto|departamento|direcci[oó]n|ciudad|provincia|pa[ií]s|estado|usuario|contrase[nñ]a|cuenta|sueldo|salario|dni|nif|` +
+	`nom|pr[eé]nom|courriel|t[eé]l[eé]phone|prix|co[uû]t|montant|quantit[eé]|adresse|ville|pays|statut|` +
+	`vorname|nachname|telefon|datum|preis|kosten|betrag|menge|artikel|beschreibung|kunde|lieferant|stadt|land|gehalt` +
+	`)s?($|[^\pL])`)
+
+var longNumber = regexp.MustCompile(`\d{4,}`)
+
 // cleanColumns prepares column titles for the output. A title is structure and
-// not data, so it is shown as it is, unless it looks like a value.
+// not data, so it is shown as it is. The first row of a sheet can also be data,
+// or a form with labels and values: what does not look like a title is masked.
 func cleanColumns(cols []string) []string {
+	titles := 0
+	for _, c := range cols {
+		if titleWord.MatchString(c) {
+			titles++
+		}
+	}
+	mostly := titles >= 2 && titles*2 >= len(cols)
 	var out []string
 	for _, c := range cols {
 		c = strings.Join(strings.Fields(c), " ")
 		if c == "" {
 			continue
 		}
-		if !showHidden && (hiddenEmailRe.MatchString(c) || hiddenPhoneRe.MatchString(c)) {
+		label := strings.HasSuffix(c, ":") && titleWord.MatchString(c)
+		title := (mostly || label) && !longNumber.MatchString(c) && len(c) <= 60 &&
+			!hiddenEmailRe.MatchString(c) && !hiddenPhoneRe.MatchString(c)
+		if !showHidden && !title {
 			c = maskValue(c)
 		}
 		out = append(out, truncateRunes(c, 40))

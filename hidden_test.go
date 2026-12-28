@@ -350,3 +350,17 @@ func TestStopsWhenTheSiteRefuses(t *testing.T) {
 		t.Errorf("refused hosts = %q", got)
 	}
 }
+
+func TestOnlyTitlesAreShownInClear(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"Surname", "Email", "Salary", "Zone 3"}, []string{"Surname", "Email", "Salary", "Zone 3"}},
+		{[]string{"Laura Example", "12 Sample Street", "Springfield"}, []string{"L•••• E••••••", "•• S••••• S•••••", "S••••••••••"}},
+		// A form: the labels are shown and the values are not.
+		{[]string{"Supplier name:", "Madeup Ltd", "Part number:", "48073232", "Made in", "Springfield", "L Example"},
+			[]string{"Supplier name:", "M••••• L••", "Part number:", "••••••••", "M••• i•", "S••••••••••", "L E••••••"}},
+	} {
+		if got := cleanColumns(c.in); strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}
