@@ -477,7 +477,7 @@ func printSummary(analyzed, total, findingsCount int, categoryCounts map[Finding
 	if len(categoryCounts) > 0 {
 		for _, cat := range categoryOrder {
 			if c, ok := categoryCounts[cat]; ok && c > 0 {
-				fmt.Fprintf(os.Stderr, "    %-15s%d\n", string(cat)+":", c)
+				fmt.Fprintf(os.Stderr, "    %-16s%d\n", string(cat)+":", c)
 			}
 		}
 	}

@@ -151,7 +151,8 @@ func processLocalDir(ctx context.Context, cfg *Config, client *http.Client, root
 
 	readable, _ := reachabilityCounts(results)
 	if !cfg.Quiet && !cfg.JSON {
-		printReachability(readable, len(files), len(files)-readable)
+		green.Fprintf(os.Stderr, "  ✓ ")
+		fmt.Fprintf(os.Stderr, "%d of %s read\n", readable, plural(len(files), "file", "files"))
 	}
 
 	findings := filterBySeverity(analyzeFindings(results), cfg.MinSeverity)

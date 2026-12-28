@@ -707,7 +707,7 @@ func (p *ooxmlPackage) hiddenCommentText() []HiddenItem {
 			})
 		}
 	}
-	it, ok := textItem(hiddenComments, "the document", "review comments, %d characters", parts)
+	it, ok := textItem(hiddenComments, "a mark next to the text", "review comments, %d characters", parts)
 	if !ok {
 		return nil
 	}

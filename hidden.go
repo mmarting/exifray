@@ -313,14 +313,19 @@ func sampleOf(values []string) []string {
 		limit = 200
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, v := range picked {
 		if len(out) >= limit {
 			break
 		}
 		if showHidden {
-			out = append(out, truncateRunes(strings.Join(strings.Fields(v), " "), 400))
+			v = truncateRunes(strings.Join(strings.Fields(v), " "), 400)
 		} else {
-			out = append(out, maskValue(v))
+			v = maskValue(v)
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
 		}
 	}
 	return out
@@ -361,11 +366,13 @@ func cleanColumns(cols []string) []string {
 	}
 	mostly := titles >= 2 && titles*2 >= len(cols)
 	var out []string
+	seen := map[string]bool{}
 	for _, c := range cols {
 		c = strings.Join(strings.Fields(c), " ")
-		if c == "" {
+		if c == "" || seen[c] {
 			continue
 		}
+		seen[c] = true
 		label := strings.HasSuffix(c, ":") && titleWord.MatchString(c)
 		title := (mostly || label) && !longNumber.MatchString(c) && len(c) <= 60 &&
 			!hiddenEmailRe.MatchString(c) && !hiddenPhoneRe.MatchString(c)

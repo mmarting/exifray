@@ -216,12 +216,12 @@ func (b *book) hiddenItems() []HiddenItem {
 		}
 		onSheet := fmt.Sprintf("sheet %q", s.name)
 		if len(inRows) > 0 {
-			label := "hidden rows"
-			if s.filtered {
-				label = "rows left out by a filter"
-			}
 			n := countRows(inRows)
-			add(hiddenRows, onSheet, fmt.Sprintf("%d %s", n, label), titles, cellTexts(inRows), n, false)
+			label := plural(n, "hidden row", "hidden rows")
+			if s.filtered {
+				label = plural(n, "row", "rows") + " left out by a filter"
+			}
+			add(hiddenRows, onSheet, label, titles, cellTexts(inRows), n, false)
 		}
 		if len(inCols) > 0 {
 			cols := map[int]bool{}

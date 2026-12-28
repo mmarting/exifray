@@ -497,3 +497,32 @@ func TestDataKindsByTitle(t *testing.T) {
 		t.Errorf("country list = %q", got)
 	}
 }
+
+func TestNamesThatAreNotPeopleOrPrinters(t *testing.T) {
+	r := MetadataResult{Fields: map[string]string{
+		"CommentAuthors": "tc={B8B529F4-9174-4FE4-8A19-91EB5AD7460F}; Laura Example", "Creator": "openpyxl",
+		"PrinterName": `\\print01\floor2`, "PrinterForm": "Letter",
+		"ExternalLinks": `file:///C:\Users\lexample\a.xlsx; C:\Users\lexample\a.xlsx`,
+	}}
+	values := func(fs []Finding) string {
+		var out []string
+		for _, f := range fs {
+			out = append(out, f.Details["Value"])
+		}
+		return strings.Join(out, "|")
+	}
+	if got := values(detectUsers(r, "a.xlsx")); got != "Laura Example" {
+		t.Errorf("users = %q", got)
+	}
+	if got := values(detectPrinters(r, "a.xlsx")); got != `\\print01\floor2` {
+		t.Errorf("printers = %q", got)
+	}
+	if got := values(detectPaths(r, "a.xlsx")); strings.Count(got, "lexample") != 1 {
+		t.Errorf("paths = %q", got)
+	}
+	for form, paper := range map[string]bool{"A4": true, "Legal": true, "Letter 8.5x11in": true, "Badge 3rd floor": false, "Letterhead HR": false} {
+		if paperSize.MatchString(form) != paper {
+			t.Errorf("paper size %q = %v", form, !paper)
+		}
+	}
+}

@@ -29,6 +29,7 @@ var softwareIndicators = []string{
 	"adobe", "microsoft", "office", "word", "excel", "powerpoint",
 	"acrobat", "photoshop", "gimp", "inkscape", "libreoffice",
 	"openoffice", "illustrator", "indesign", "imageready",
+	"openpyxl", "python-docx", "python-pptx", "apache poi", "xlsxwriter", "phpspreadsheet", "phpexcel", "closedxml", "aspose",
 	"canon", "nikon", "sony", "fuji", "olympus", "panasonic",
 	"samsung", "apple", "google", "huawei", "xerox", "hp ",
 	"windows", "macos", "linux", "ios", "android",
@@ -177,7 +178,8 @@ func detectUsers(r MetadataResult, filePath string) []Finding {
 		}
 		for _, name := range strings.Split(val, ";") {
 			name = strings.TrimSpace(name)
-			if len(name) < 3 || !isUsefulValue(name) || looksLikeSoftware(name) || seen[strings.ToLower(name)] {
+			// Excel names the author of a threaded comment by an identifier.
+			if len(name) < 3 || strings.HasPrefix(name, "tc={") || !isUsefulValue(name) || looksLikeSoftware(name) || seen[strings.ToLower(name)] {
 				continue
 			}
 			seen[strings.ToLower(name)] = true
@@ -366,6 +368,10 @@ func detectSoftware(r MetadataResult, filePath string) []Finding {
 		if !isUsefulValue(val) {
 			continue
 		}
+		// "16.0300" says nothing without the name of the program.
+		if field == "AppVersion" && len(findings) > 0 && r.Fields["Application"] != "" {
+			continue
+		}
 		// Skip if it's a printer, handled by detectPrinters
 		if looksLikePrinter(val) {
 			continue
@@ -456,6 +462,13 @@ func looksLikeSoftware(val string) bool {
 
 var trailingVersion = regexp.MustCompile(`\s\d{1,4}(?:\s*(?:x86|x64|pro|std|se|lt))?$`)
 
+var (
+	// paperSize is what the printer form usually says, and it names no device.
+	paperSize = regexp.MustCompile(`(?i)^(?:(?:us )?(?:letter|legal|tabloid|ledger|executive|statement|folio|quarto)|(?:iso |jis )?[abc]\d{1,2})\b[^\\]*$|envelope|\bplain paper\b`)
+	// virtualPrinter are the ones that come with the system.
+	virtualPrinter = regexp.MustCompile(`(?i)print to pdf|xps document writer|onenote|\bpdf\s?(?:creator|writer|printer|995)|adobe pdf|\bfax\b`)
+)
+
 func detectPrinters(r MetadataResult, filePath string) []Finding {
 	var findings []Finding
 	seen := make(map[string]bool)
@@ -469,13 +482,17 @@ func detectPrinters(r MetadataResult, filePath string) []Finding {
 			continue
 		}
 		val = strings.TrimSpace(val)
-		if val == "" || seen[strings.ToLower(val)] {
+		if val == "" || seen[strings.ToLower(val)] || paperSize.MatchString(val) {
 			continue
 		}
 		seen[strings.ToLower(val)] = true
+		severity := SeverityNotable
+		if virtualPrinter.MatchString(val) {
+			severity = SeverityInfo
+		}
 		findings = append(findings, Finding{
 			Category: CategoryPrinter,
-			Severity: SeverityNotable,
+			Severity: severity,
 			File:     filePath,
 			Details:  map[string]string{"Value": val, "Field": field},
 		})
@@ -616,6 +633,10 @@ func detectPaths(r MetadataResult, filePath string) []Finding {
 		}
 		for _, part := range strings.Split(val, ";") {
 			part = strings.TrimSpace(part)
+			// file:///C:\folder and C:\folder are the same place.
+			if local := strings.TrimPrefix(part, "file:///"); windowsPath.MatchString(local) || strings.HasPrefix(local, `\\`) {
+				part = local
+			}
 			if part == "" || seen[part] {
 				continue
 			}
