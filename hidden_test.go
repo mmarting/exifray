@@ -221,6 +221,7 @@ func TestCoveredText(t *testing.T) {
 		"white text on a dark band": {"0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 		"box clipped out":           {text + "q 0 0 50 50 re W n 0 g 95 695 305 20 re f Q", "", false},
 		"box under an image":        {text + "0 g 95 695 305 20 re f 1 g 95 695 305 20 re f", "", false},
+		"also in the next line":     {text + "0 g 95 695 305 20 re f BT /F1 12 Tf 100 600 Td (Laura Example, Sample Street) Tj ET", "", false},
 		"title with a shadow":       {text + "0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 	} {
 		got := hiddenOf(pagePDF(c.content, c.annots))

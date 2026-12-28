@@ -1127,27 +1127,16 @@ func (p *pdfPage) covered(top []pdfBox) ([]coveredLine, int) {
 		}
 	}
 
-	// Text written later on top of a box, such as the title of a table.
-	onTop := map[int]*strings.Builder{}
-	used := map[int]bool{}
-	for _, i := range hiddenBy {
-		if i >= 0 {
-			used[i] = true
-		}
-	}
+	// What the page does show, to leave out the text that can be read anyway:
+	// the shadow of a title, or a name that is also in the next paragraph.
+	var shown strings.Builder
 	for gi, g := range p.glyphs {
-		if hiddenBy[gi] >= 0 {
-			continue
-		}
-		for i := range used {
-			if all[i].order < g.order && all[i].has(g.lowX, g.lowY) {
-				if onTop[i] == nil {
-					onTop[i] = &strings.Builder{}
-				}
-				onTop[i].WriteString(g.text)
-			}
+		if hiddenBy[gi] < 0 {
+			shown.WriteString(g.text)
 		}
 	}
+	squash := func(s string) string { return strings.ReplaceAll(normValue(s), " ", "") }
+	visible := squash(shown.String())
 
 	type run struct {
 		b    strings.Builder
@@ -1185,7 +1174,6 @@ func (p *pdfPage) covered(top []pdfBox) ([]coveredLine, int) {
 
 	var out []coveredLine
 	boxes := map[int]bool{}
-	squash := func(s string) string { return strings.ReplaceAll(normValue(s), " ", "") }
 	for _, r := range runs {
 		text := strings.TrimSpace(strings.Join(strings.Fields(r.b.String()), " "))
 		letters := 0
@@ -1197,7 +1185,7 @@ func (p *pdfPage) covered(top []pdfBox) ([]coveredLine, int) {
 		if letters < 2 {
 			continue
 		}
-		if t := onTop[r.box]; t != nil && strings.Contains(squash(t.String()), squash(text)) {
+		if strings.Contains(visible, squash(text)) {
 			continue
 		}
 		boxes[r.box] = true
