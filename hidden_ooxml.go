@@ -318,6 +318,7 @@ func (p *ooxmlPackage) readBook() *book {
 
 	shared := p.sharedStrings(rels)
 	budget := maxBookCells
+	tables := map[string]string{}
 	var lists strings.Builder
 	for _, s := range b.sheets {
 		r := rels[ids[s]]
@@ -328,13 +329,30 @@ func (p *ooxmlPackage) readBook() *book {
 		if s.visible() {
 			lists.WriteString(l)
 		}
+		// A pivot table can name a table instead of its sheet.
+		for _, t := range p.rels(r.target) {
+			if t.kind != "table" {
+				continue
+			}
+			walkXML(p.read(t.target), func(e xml.StartElement, _ *xml.Decoder) bool {
+				if e.Name.Local == "table" {
+					tables[strings.ToLower(attr(e, "displayName"))] = s.name
+					tables[strings.ToLower(attr(e, "name"))] = s.name
+				}
+				return false
+			})
+		}
 	}
+	b.partial = budget <= 0
 	b.markLookups(lists.String(), defined)
 
 	for _, name := range p.names {
 		switch {
 		case strings.HasPrefix(name, "xl/pivotCache/pivotCacheDefinition"):
 			if t := p.readPivot(name); t != nil {
+				if s, ok := tables[strings.ToLower(t.source)]; ok && b.sheet(t.source) == nil {
+					t.source = s
+				}
 				b.pivots = append(b.pivots, *t)
 			}
 		case strings.HasPrefix(name, "xl/externalLinks/externalLink"):
@@ -373,7 +391,7 @@ func (b *book) markLookups(formulas string, defined map[string]string) {
 func (p *ooxmlPackage) readPivot(name string) *bookTable {
 	t := &bookTable{}
 	var items [][]string
-	inShared := false
+	inShared, total := false, 0
 	d := newXML(p.read(name))
 	for {
 		tok, err := d.Token()
@@ -383,6 +401,8 @@ func (p *ooxmlPackage) readPivot(name string) *bookTable {
 		switch e := tok.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
+			case "pivotCacheDefinition":
+				total, _ = strconv.Atoi(attr(e, "recordCount"))
 			case "worksheetSource":
 				t.source = attr(e, "sheet")
 				if t.source == "" {
@@ -428,11 +448,12 @@ func (p *ooxmlPackage) readPivot(name string) *bookTable {
 			}
 			field++
 		}
-		return len(t.values) < maxBookCells
+		return len(t.values) < maxTableCells
 	})
 	if t.rows == 0 {
 		return nil
 	}
+	t.rows = max(t.rows, total)
 	return t
 }
 
@@ -460,7 +481,7 @@ func (p *ooxmlPackage) readExternal(name string) *bookTable {
 				cells = append(cells, bookCell{n*10000000 + row, 0, v})
 			}
 		}
-		return len(cells) < maxBookCells
+		return len(cells) < maxTableCells
 	})
 	if len(cells) == 0 {
 		return nil

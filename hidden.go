@@ -63,8 +63,15 @@ const (
 
 // normValue makes two spellings of the same value comparable.
 func normValue(s string) string {
+	// Excel writes a line break inside a cell as _x000a_ in some places and as
+	// the character in others.
+	if strings.Contains(s, "_x") {
+		s = excelEscape.ReplaceAllString(s, " ")
+	}
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
+
+var excelEscape = regexp.MustCompile(`(?i)_x00(?:0[0-9a-f]|1[0-9a-f])_`)
 
 // valueSet is the text that a document shows.
 type valueSet map[string]bool
@@ -205,10 +212,19 @@ func dataKinds(columns, values []string, rows int) []string {
 	return out
 }
 
+// ibanLength is the length of an account number in each country.
+var ibanLength = map[string]int{
+	"AD": 24, "AE": 23, "AT": 20, "BE": 16, "BG": 22, "BR": 29, "CH": 21, "CY": 28, "CZ": 24, "DE": 22,
+	"DK": 18, "EE": 20, "ES": 24, "FI": 18, "FR": 27, "GB": 22, "GI": 23, "GR": 27, "HR": 21, "HU": 28,
+	"IE": 22, "IL": 23, "IS": 26, "IT": 27, "LI": 21, "LT": 20, "LU": 20, "LV": 21, "MC": 27, "MT": 31,
+	"NL": 18, "NO": 15, "PL": 28, "PT": 25, "RO": 24, "RS": 22, "SA": 24, "SE": 24, "SI": 19, "SK": 24,
+	"TR": 26, "UA": 29,
+}
+
 // validIBAN checks the control digits, because many product codes look alike.
 func validIBAN(s string) bool {
 	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
-	if len(s) < 15 || len(s) > 34 {
+	if len(s) < 15 || ibanLength[s[:2]] != len(s) {
 		return false
 	}
 	mod := 0

@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // A workbook as every spreadsheet format describes it, so that .xlsx, .xls and
@@ -41,10 +43,14 @@ type book struct {
 	sheets   []*bookSheet
 	pivots   []bookTable
 	external []bookTable
+	// partial is set when the workbook is too big to read whole. Then nothing
+	// can be said about what the reader does not see.
+	partial bool
 }
 
 const (
-	maxBookCells  = 400000
+	maxBookCells  = 2500000
+	maxTableCells = 400000
 	maxBookSheets = 300
 )
 
@@ -146,6 +152,9 @@ func (b *book) hiddenItems() []HiddenItem {
 		sees += ": " + quoteNames(names, 5)
 	}
 
+	if b.partial {
+		return nil
+	}
 	add := func(kind, sees, where string, columns, values []string, rows int, quiet bool) {
 		left := shown.unseen(values)
 		if len(left) == 0 {
@@ -234,9 +243,16 @@ func (b *book) hiddenItems() []HiddenItem {
 		} else if p.source != "" {
 			from = fmt.Sprintf("sheet %q, which is no longer in the file", p.source)
 		}
+		values := p.values[:0:0]
+		for _, v := range p.values {
+			// The cache writes dates as text and the sheet as a day number.
+			if n := excelDay(v); n == "" || !shown.has(n) {
+				values = append(values, v)
+			}
+		}
 		add(hiddenPivot, "a pivot table with totals",
 			fmt.Sprintf("its %s of source data, from %s", plural(p.rows, "row", "rows"), from),
-			p.columns, p.values, p.rows, false)
+			p.columns, values, p.rows, false)
 	}
 	for _, e := range b.external {
 		name := e.source
@@ -248,4 +264,15 @@ func (b *book) hiddenItems() []HiddenItem {
 			e.columns, e.values, e.rows, true)
 	}
 	return out
+}
+
+// excelDay turns the date of a pivot cache into the number that the cell of a
+// sheet has for the same day, or "" when it is not a date.
+func excelDay(v string) string {
+	t, err := time.Parse("2006-01-02T15:04:05", v)
+	if err != nil {
+		return ""
+	}
+	days := t.Sub(time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)).Hours() / 24
+	return strconv.FormatFloat(days, 'f', -1, 64)
 }

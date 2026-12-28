@@ -247,6 +247,7 @@ func readXLS(b []byte) *book {
 			readXLSSheet(b, starts[i], s, shared, &budget)
 		}
 	}
+	bk.partial = budget <= 0
 	return bk
 }
 
@@ -439,5 +440,6 @@ func readODS(content []byte) *book {
 		}
 		return budget > 0 && len(b.sheets) < maxBookSheets
 	})
+	b.partial = budget <= 0
 	return b
 }

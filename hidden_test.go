@@ -431,3 +431,45 @@ func TestListKeepsToTheDomain(t *testing.T) {
 		t.Errorf("kept %q", got)
 	}
 }
+
+// The rows behind a pivot table are often in another sheet of the same file,
+// for everyone to read. Then nothing is hidden.
+func TestPivotOfAVisibleTable(t *testing.T) {
+	f := workbook("Orders", "", "<sheetData>"+row(1, "", "Total", "3")+"</sheetData>",
+		`<sheetData>`+row(1, "", "Vendor", "Date")+row(2, "", "Madeup Ltd", "43647")+row(3, "", "Sample Inc", "43648")+`</sheetData>`)
+	f["xl/worksheets/_rels/sheet2.xml.rels"] = `<Relationships><Relationship Id="rId1" Type="x/table" Target="../tables/table1.xml"/></Relationships>`
+	f["xl/tables/table1.xml"] = `<table name="Table1" displayName="Table1" ref="A1:B3"/>`
+	f["xl/pivotCache/pivotCacheDefinition1.xml"] = `<pivotCacheDefinition xmlns:r="r" r:id="rId1" recordCount="9"><cacheSource type="worksheet"><worksheetSource name="Table1"/></cacheSource>` +
+		`<cacheFields count="2"><cacheField name="Vendor"/><cacheField name="Date"/></cacheFields></pivotCacheDefinition>`
+	f["xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels"] = `<Relationships><Relationship Id="rId1" Type="x/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>`
+	records := func(extra string) string {
+		return `<pivotCacheRecords><r><s v="Madeup Ltd"/><d v="2019-07-01T00:00:00"/></r><r><s v="Sample Inc"/><d v="2019-07-02T00:00:00"/></r>` + extra + `</pivotCacheRecords>`
+	}
+	f["xl/pivotCache/pivotCacheRecords1.xml"] = records("")
+	if got := hiddenOf(zipOf(t, f)); len(got) != 0 {
+		t.Errorf("everything is visible, got %+v", got)
+	}
+	f["xl/pivotCache/pivotCacheRecords1.xml"] = records(`<r><s v="Madeup_x000a_Ltd"/><d v="2019-07-02T00:00:00"/></r><r><s v="Deleted Vendor"/><d v="2019-07-02T00:00:00"/></r>`)
+	got := hiddenOf(zipOf(t, f))
+	if len(got) != 1 || got[0].Count != 1 || !strings.Contains(got[0].Has, `9 rows of source data, from sheet "Orders"`) {
+		t.Errorf("one row was deleted from the sheet, got %+v", got)
+	}
+}
+
+func TestNothingSaidOfAPartialWorkbook(t *testing.T) {
+	b := &book{partial: true, sheets: []*bookSheet{{name: "A"}}, pivots: []bookTable{{source: "A", rows: 2, values: []string{"Madeup Ltd", "Sample Inc"}}}}
+	if got := b.hiddenItems(); len(got) != 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestValidIBAN(t *testing.T) {
+	for in, want := range map[string]bool{
+		"ES91 2100 0418 4502 0005 1332": true, "DE89370400440532013000": true,
+		"ES9121000418450200051333": false, "DE8937040044053201300": false, "ZZ89370400440532013000": false,
+	} {
+		if validIBAN(in) != want {
+			t.Errorf("validIBAN(%q) = %v", in, !want)
+		}
+	}
+}
