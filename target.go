@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/mmarting/exifray/sources"
 )
@@ -86,7 +88,51 @@ func hostsOf(urls []string) []string {
 var (
 	errExcluded     = errors.New("excluded by --exclude")
 	errLeavesTarget = errors.New("redirects out of the target domain")
+	errRefused      = errors.New("the site refuses automated requests")
 )
+
+// maxRefusals is how many 403 or 429 in a row mean that a host does not want
+// this traffic. Going on would only bother it and return nothing.
+const maxRefusals = 10
+
+// refusals counts them for each host of the target.
+var refusals = struct {
+	sync.Mutex
+	inARow  map[string]int
+	stopped map[string]bool
+}{inARow: map[string]int{}, stopped: map[string]bool{}}
+
+func refusedHosts() []string {
+	refusals.Lock()
+	defer refusals.Unlock()
+	var out []string
+	for h := range refusals.stopped {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hostRefuses(host string) bool {
+	refusals.Lock()
+	defer refusals.Unlock()
+	return refusals.stopped[host]
+}
+
+func countRefusal(host string, resp *http.Response) {
+	refusals.Lock()
+	defer refusals.Unlock()
+	switch {
+	case strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge"):
+		refusals.stopped[host] = true
+	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusTooManyRequests:
+		if refusals.inARow[host]++; refusals.inARow[host] >= maxRefusals {
+			refusals.stopped[host] = true
+		}
+	default:
+		refusals.inARow[host] = 0
+	}
+}
 
 type targetTransport struct {
 	base    http.RoundTripper
@@ -108,11 +154,31 @@ func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if hostExcluded(req.URL.Hostname(), t.exclude) {
 		return nil, errExcluded
 	}
-	if len(t.headers) > 0 && t.owns(req.URL) {
+	host := strings.ToLower(req.URL.Hostname())
+	own := t.owns(req.URL)
+	if own && hostRefuses(host) {
+		return nil, errRefused
+	}
+	if len(t.headers) > 0 && own {
 		req = req.Clone(req.Context())
 		for _, h := range t.headers {
 			req.Header.Set(h.name, h.value)
 		}
 	}
-	return t.base.RoundTrip(req)
+	resp, err := t.base.RoundTrip(req)
+	if err == nil && own {
+		countRefusal(host, resp)
+	}
+	return resp, err
+}
+
+// notAskedFor reports whether an error is about the options of this run or the
+// mood of the site, and says nothing about the file.
+func notAskedFor(msg string) bool {
+	for _, e := range []error{errExcluded, errLeavesTarget, errRefused} {
+		if strings.Contains(msg, e.Error()) {
+			return true
+		}
+	}
+	return false
 }

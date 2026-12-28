@@ -97,6 +97,9 @@ type ScanWarnings struct {
 	// DegradedCacheWrites names sources whose fresh result was worse than the
 	// cached one and was therefore not stored.
 	DegradedCacheWrites []string `json:"degraded_cache_writes,omitempty"`
+	// Refused names hosts of the target that do not accept automated
+	// requests, and were left alone.
+	Refused []string `json:"refused,omitempty"`
 	// Complete is false when any of the above occurred, so a consumer can
 	// treat the counts as a lower bound.
 	Complete bool `json:"complete"`

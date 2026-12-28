@@ -320,3 +320,32 @@ func TestHeaderFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestStopsWhenTheSiteRefuses(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.Host == "shield.example.com" {
+			w.Header().Set("Cf-Mitigated", "challenge")
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	to, _ := url.Parse(srv.URL)
+	tr := &targetTransport{base: &http.Transport{Proxy: http.ProxyURL(to)}, domains: []string{"example.com"}}
+	for host, want := range map[string]int{"shield.example.com": 1, "strict.example.com": maxRefusals} {
+		asked = 0
+		for i := 0; i < 30; i++ {
+			req, _ := http.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+			if resp, err := tr.RoundTrip(req); err == nil {
+				resp.Body.Close()
+			}
+		}
+		if asked != want {
+			t.Errorf("%s was asked %d times, want %d", host, asked, want)
+		}
+	}
+	if got := strings.Join(refusedHosts(), " "); got != "shield.example.com strict.example.com" {
+		t.Errorf("refused hosts = %q", got)
+	}
+}

@@ -998,7 +998,7 @@ func countWithMetadata(results []MetadataResult) (withMeta, total int) {
 
 // buildWarnings summarises what stopped the scan from seeing everything.
 func buildWarnings(sourceResults []SourceResult, partial []string, degraded []string) *ScanWarnings {
-	w := &ScanWarnings{Truncated: partial, DegradedCacheWrites: degraded, Complete: true}
+	w := &ScanWarnings{Truncated: partial, DegradedCacheWrites: degraded, Refused: refusedHosts(), Complete: true}
 	for _, sr := range sourceResults {
 		if sr.Err == nil {
 			continue
@@ -1013,7 +1013,7 @@ func buildWarnings(sourceResults []SourceResult, partial []string, degraded []st
 			w.Unavailable = append(w.Unavailable, sr.Name)
 		}
 	}
-	if len(w.Throttled) > 0 || len(w.Unavailable) > 0 || len(w.Truncated) > 0 || len(w.DegradedCacheWrites) > 0 {
+	if len(w.Throttled) > 0 || len(w.Unavailable) > 0 || len(w.Truncated) > 0 || len(w.DegradedCacheWrites) > 0 || len(w.Refused) > 0 {
 		w.Complete = false
 	}
 	return w

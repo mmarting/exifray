@@ -8,6 +8,7 @@
 - The hidden values are masked in every output. `--show-hidden` shows them and `--no-hidden` skips these checks.
 - `--docs` looks only for documents.
 - `-H` adds headers to the requests to the target, and `--exclude` leaves out hosts.
+- When a site refuses automated requests, exifray stops asking and says so.
 - `--output-dir` also writes `hidden.txt`, and the reports have a section for it.
 - `.docm`, `.xlsm` and `.pptm` files are read too.
 

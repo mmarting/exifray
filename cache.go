@@ -150,7 +150,7 @@ func (c *Cache) Put(res MetadataResult) {
 	if c == nil || c.bypass || res.URL == "" {
 		return
 	}
-	if res.Error != "" && (isRetryableError(res.Error) || res.Error == "not attempted") {
+	if res.Error != "" && (isRetryableError(res.Error) || res.Error == "not attempted" || notAskedFor(res.Error)) {
 		return
 	}
 
