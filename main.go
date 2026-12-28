@@ -416,7 +416,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 				enabled++
 			}
 		}
-		dim.Fprintf(os.Stderr, "  Querying %d sources concurrently; slower ones hold up the line below them...\n", enabled)
+		dim.Fprintf(os.Stderr, "  Querying %s...\n", plural(enabled, "source", "sources"))
 	}
 
 	var allURLs []string

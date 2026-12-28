@@ -7,6 +7,7 @@
 - It finds the content that is in a document and not on the page: hidden sheets, rows and columns, the data behind pivot tables, values from linked workbooks, the workbook behind a chart, hidden slides, deleted text in tracked changes, hidden text, comments, cropped pictures, and text under black boxes in PDFs. Only what the reader cannot see anywhere else is reported.
 - The hidden values are masked in every output. `--show-hidden` shows them and `--no-hidden` skips these checks.
 - `--docs` looks only for documents.
+- Documents linked without a file extension are found too, such as `/-/media/1f2e3d.ashx` or `download.aspx?DocumentID=17`.
 - `-H` adds headers to the requests to the target, and `--exclude` leaves out hosts and paths.
 - When a site refuses automated requests, exifray stops asking and says so.
 - `--output-dir` also writes `hidden.txt`, and the reports have a section for it.
@@ -22,6 +23,7 @@
 - It needs Go 1.26 or later, and all the dependencies are up to date.
 - Documents are downloaded whole, because hidden content can be anywhere in them. `--no-hidden` goes back to reading only a part.
 - The Google source is gone: Google closes that API on 1 January 2027.
+- Paper sizes are no longer listed as printers, nor the libraries that write a file as people.
 
 ## v1.2.0
 
