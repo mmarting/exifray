@@ -1344,7 +1344,7 @@ func extractHiddenPDF(data []byte, result *MetadataResult) {
 			seen[s] = true
 			once = append(once, s)
 			total += len([]rune(s))
-			if !plainDate.MatchString(s) {
+			if !plainDate.MatchString(s) && !onlyPercent.MatchString(s) {
 				telling += len([]rune(s))
 			}
 		}
@@ -1367,6 +1367,10 @@ func extractHiddenPDF(data []byte, result *MetadataResult) {
 // plainDate matches a text that is only a date or a page number, which is what
 // a template covers to write a new one on top.
 var plainDate = regexp.MustCompile(`(?i)^(?:(?:page|p\.?)?\s*\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?|\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|ene|gen|f[eéè]b|mar|mär|a[pbv]r|ma[iygj]|mei|jun|juin|giu|jul|juil|lug|a[uog]|sep|set|o[ckt]t|out|nov|d[eéi][cz])\pL{0,7}\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:19|20)\d{2})$`)
+
+// onlyPercent matches the labels of a chart, which often end up on a bar of
+// their own color.
+var onlyPercent = regexp.MustCompile(`^(?:[-+]?\d{1,3}(?:[.,]\d+)?\s?%\s*)+$`)
 
 func pageList(pages []int) string {
 	sort.Ints(pages)

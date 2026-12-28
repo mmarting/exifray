@@ -549,6 +549,14 @@ func TestCoveredDateIsMinor(t *testing.T) {
 	if len(got) != 1 || got[0].Severity != SeverityInfo || got[0].Count != 12 {
 		t.Errorf("the date of a template: %+v", got)
 	}
+	got = hiddenOf(pagePDF(line(700, "2.1% 3.3% 4.7% 6.7%"), ""))
+	if len(got) != 1 || got[0].Severity != SeverityInfo {
+		t.Errorf("the labels of a chart: %+v", got)
+	}
+	got = hiddenOf(pagePDF(line(700, "Offer: 41,200 EUR, 12%"), ""))
+	if len(got) != 1 || got[0].Severity != SeverityInteresting {
+		t.Errorf("a figure that was covered: %+v", got)
+	}
 	got = hiddenOf(pagePDF(line(700, "Laura Example")+line(600, "Laura Example"), ""))
 	if len(got) != 1 || got[0].Severity != SeverityInteresting {
 		t.Errorf("a name on every page: %+v", got)
