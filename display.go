@@ -48,7 +48,7 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "      --docs                Only documents, no images or video\n\n")
 	fmt.Fprintf(os.Stderr, "Target:\n")
 	fmt.Fprintf(os.Stderr, "  -H string                 Extra header for the target, repeatable (\"X-Bug-Bounty: user\")\n")
-	fmt.Fprintf(os.Stderr, "      --exclude string      Hosts that get no request (*.dev.example.com,shop.example.com)\n")
+	fmt.Fprintf(os.Stderr, "      --exclude string      Hosts or paths that get no request (*.dev.example.com,*/private/*)\n")
 	fmt.Fprintf(os.Stderr, "      --follow-external     Follow redirects out of the target domain\n\n")
 	fmt.Fprintf(os.Stderr, "Hidden content:\n")
 	fmt.Fprintf(os.Stderr, "      --show-hidden         Show the hidden values, which are masked by default\n")

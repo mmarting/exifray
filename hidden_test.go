@@ -377,3 +377,24 @@ func TestOnlyTitlesAreShownInClear(t *testing.T) {
 		}
 	}
 }
+
+func TestExclude(t *testing.T) {
+	p := parseExcludes("https://*/arcgis/*, *.dev.example.com,shop.example.com, https://data.example.com/files/*")
+	for raw, want := range map[string]bool{
+		"https://www.example.com/arcgis/rest/a.pdf":     true,
+		"https://www.example.com/public/ARCGIS/x":       true,
+		"https://www.example.com/arcgis":                true,
+		"https://a.b.dev.example.com/":                  true,
+		"https://SHOP.example.com/a.pdf":                true,
+		"https://data.example.com/files/2026/a.xlsx":    true,
+		"https://data.example.com/other/a.xlsx":         false,
+		"https://www.example.com/about-arcgis.pdf":      false,
+		"https://dev.example.com/":                      false,
+		"https://www.example.com/a.pdf?next=/arcgis/x/": false,
+	} {
+		u, _ := url.Parse(raw)
+		if got := excluded(u, p); got != want {
+			t.Errorf("excluded(%s) = %v", raw, got)
+		}
+	}
+}

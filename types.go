@@ -196,7 +196,7 @@ type Config struct {
 	Hidden bool
 	// Headers go only to the target, never to the sources.
 	Headers []header
-	// Exclude names hosts that get no request at all.
+	// Exclude names hosts and paths that get no request at all.
 	Exclude []string
 	// FollowExternal lets a redirect leave the target domain.
 	FollowExternal bool

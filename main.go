@@ -108,7 +108,7 @@ func main() {
 	noHidden := flag.Bool("no-hidden", false, "Do not look for hidden content")
 	flag.BoolVar(&showHidden, "show-hidden", false, "Show the hidden values without masking them")
 	docsOnly := flag.Bool("docs", false, "Only documents, no images or video")
-	exclude := flag.String("exclude", "", "Hosts that get no request, comma-separated (*.dev.example.com)")
+	exclude := flag.String("exclude", "", "Hosts or paths that get no request, comma-separated (*.dev.example.com, */private/*)")
 	followExternal := flag.Bool("follow-external", false, "Follow redirects out of the target domain")
 	var headers headerFlag
 	flag.Var(&headers, "H", "Extra header for the target, repeatable (\"X-Bug-Bounty: user\")")
@@ -259,7 +259,7 @@ func main() {
 		Combined:         *combined,
 		Hidden:           !*noHidden,
 		Headers:          headers,
-		Exclude:          parseHosts(*exclude),
+		Exclude:          parseExcludes(*exclude),
 		FollowExternal:   *followExternal,
 	}
 
@@ -819,7 +819,7 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 		}
 	}
 	for h := range hostSet {
-		if hostExcluded(h, cfg.Exclude) {
+		if excluded(&url.URL{Host: h}, cfg.Exclude) {
 			delete(hostSet, h)
 		}
 	}

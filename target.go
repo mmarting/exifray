@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -34,22 +33,54 @@ func (h *headerFlag) Set(s string) error {
 	return nil
 }
 
-func parseHosts(s string) []string {
+// parseExcludes reads the list of --exclude. A leading scheme is accepted
+// because that is how many programs write their scope.
+func parseExcludes(s string) []string {
 	var out []string
 	for _, h := range strings.Split(s, ",") {
-		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if i := strings.Index(h, "://"); i >= 0 {
+			h = h[i+3:]
+		}
+		if h = strings.TrimSuffix(h, "/"); h != "" {
 			out = append(out, h)
 		}
 	}
 	return out
 }
 
-// hostExcluded matches a host with the names of --exclude, where * stands for
-// any text.
-func hostExcluded(host string, patterns []string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+// wildcard matches text with a pattern where * stands for anything.
+func wildcard(pattern, text string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == text
+	}
+	if !strings.HasPrefix(text, parts[0]) {
+		return false
+	}
+	text = text[len(parts[0]):]
+	for _, p := range parts[1 : len(parts)-1] {
+		i := strings.Index(text, p)
+		if i < 0 {
+			return false
+		}
+		text = text[i+len(p):]
+	}
+	return strings.HasSuffix(text, parts[len(parts)-1])
+}
+
+// excluded matches a URL with the patterns of --exclude. A pattern with a slash
+// is about the path (*/arcgis/*, www.example.com/private/*), and one without it
+// is about the host (*.dev.example.com).
+func excluded(u *url.URL, patterns []string) bool {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	full := host + strings.ToLower(u.Path)
 	for _, p := range patterns {
-		if ok, err := path.Match(p, host); (err == nil && ok) || host == p {
+		if strings.Contains(p, "/") {
+			if wildcard(p, full) || wildcard(p, full+"/") {
+				return true
+			}
+		} else if wildcard(p, host) {
 			return true
 		}
 	}
@@ -64,7 +95,7 @@ func dropExcluded(urls, patterns []string) []string {
 	}
 	out := urls[:0:0]
 	for _, u := range urls {
-		if p, err := url.Parse(u); err == nil && hostExcluded(p.Hostname(), patterns) {
+		if p, err := url.Parse(u); err == nil && excluded(p, patterns) {
 			continue
 		}
 		out = append(out, u)
@@ -151,7 +182,7 @@ func (t *targetTransport) owns(u *url.URL) bool {
 }
 
 func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if hostExcluded(req.URL.Hostname(), t.exclude) {
+	if excluded(req.URL, t.exclude) {
 		return nil, errExcluded
 	}
 	host := strings.ToLower(req.URL.Hostname())
