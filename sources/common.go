@@ -269,6 +269,15 @@ func SnapshotFor(rawURL string) (string, bool) {
 	return c.Timestamp, true
 }
 
+// AnyCapture stands for the timestamp of a file that no source has seen in the
+// archive. The archive answers with its first copy, or with the last one.
+func AnyCapture() string {
+	if preferLatestCapture {
+		return "2"
+	}
+	return "0"
+}
+
 // ArchiveURL builds a Wayback replay URL that returns the original bytes.
 // The "id_" modifier is what keeps EXIF and PDF structures intact; without it
 // the archive rewrites the response.

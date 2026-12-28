@@ -14,7 +14,7 @@ import (
 // harvestKnownPages visits the highest-value pages that discovery turned up
 // and returns the file URLs they link to.
 func harvestKnownPages(ctx context.Context, cfg *Config, domain string, f *Fetcher, discovered []string) []string {
-	if cfg.CrawlKnown <= 0 {
+	if cfg.CrawlKnown <= 0 || cfg.ArchiveOnly {
 		return nil
 	}
 

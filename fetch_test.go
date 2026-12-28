@@ -256,3 +256,16 @@ func TestCancelledScanDoesNotReportUnrunURLsAsReachable(t *testing.T) {
 			reachable, len(urls))
 	}
 }
+
+func TestProxyIsNeverIgnored(t *testing.T) {
+	for _, ok := range []string{"", "http://127.0.0.1:8080", "socks5://user:pass@127.0.0.1:9050", "SOCKS5://127.0.0.1:9050"} {
+		if err := checkProxy(ok); err != nil {
+			t.Errorf("%q was refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"127.0.0.1:8080", "localhost:8080", "proxy.example.com", "ftp://127.0.0.1:21", "http://"} {
+		if checkProxy(bad) == nil {
+			t.Errorf("%q was accepted, and would be a direct connection", bad)
+		}
+	}
+}

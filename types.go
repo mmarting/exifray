@@ -185,8 +185,8 @@ type Config struct {
 	CacheTTLDays int
 	// LocalDir scans files on disk instead of the network.
 	LocalDir string
-	// ArchiveOnly fetches from the Wayback Machine without trying the live
-	// host first.
+	// ArchiveOnly reads everything from the Wayback Machine and never
+	// connects to the target.
 	ArchiveOnly bool
 	// Webhook receives a summary when the scan finds something.
 	Webhook string

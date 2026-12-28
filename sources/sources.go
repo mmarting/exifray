@@ -48,6 +48,9 @@ var optIn = map[string]bool{
 // IsOptIn reports whether a source must be requested by name.
 func IsOptIn(name string) bool { return optIn[name] }
 
+// VisitsTarget reports whether a source connects to the site itself.
+func VisitsTarget(name string) bool { return name == "scrape" || name == "sitemap" }
+
 // All returns all registered sources, sorted: free sources first, API sources last.
 func All() []Source {
 	sorted := make([]Source, len(registry))

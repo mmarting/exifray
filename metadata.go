@@ -130,7 +130,7 @@ func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) Metadat
 	ext := strings.ToLower(path.Ext(urlPath(rawURL)))
 
 	// What is hidden can be anywhere in a document, so those are read whole.
-	if f.cfg.RangeFetch && !(f.cfg.Hidden && hiddenFormats[ext]) {
+	if f.cfg.RangeFetch && !f.cfg.ArchiveOnly && !(f.cfg.Hidden && hiddenFormats[ext]) {
 		if done := rangedExtract(ctx, f, rawURL, ext, &result); done {
 			return result
 		}

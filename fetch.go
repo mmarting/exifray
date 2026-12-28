@@ -209,17 +209,11 @@ func (f *Fetcher) fetchWithFallback(ctx context.Context, rawURL string, start, l
 		err error
 	)
 
-	// In archive-only mode the live host is never asked. On a corpus that is
-	// known to be historical this halves the request count, and it avoids
-	// touching the target at all.
-	skipLive := f.cfg.ArchiveOnly
-	if skipLive {
-		if _, ok := sources.SnapshotFor(rawURL); !ok {
-			skipLive = false // nothing archived, so the live host is all there is
-		}
-	}
-
-	if !skipLive {
+	// In archive-only mode the live host is never asked, not even for a file
+	// that the archive does not have.
+	if f.cfg.ArchiveOnly {
+		err = errNotArchived
+	} else {
 		res, err = f.get(ctx, rawURL, start, length)
 		if err == nil && len(res.data) > 0 {
 			return res, nil
@@ -231,7 +225,10 @@ func (f *Fetcher) fetchWithFallback(ctx context.Context, rawURL string, start, l
 	}
 	ts, ok := sources.SnapshotFor(rawURL)
 	if !ok {
-		return res, err
+		if !f.cfg.ArchiveOnly {
+			return res, err
+		}
+		ts = sources.AnyCapture()
 	}
 
 	archiveURL := sources.ArchiveURL(rawURL, ts)
@@ -246,6 +243,9 @@ func (f *Fetcher) fetchWithFallback(ctx context.Context, rawURL string, start, l
 	// whole object.
 	ares, aerr := f.get(ctx, archiveURL, 0, 0)
 	if aerr != nil || len(ares.data) == 0 {
+		if f.cfg.ArchiveOnly && aerr != nil && (ares == nil || ares.status != http.StatusNotFound) {
+			return ares, aerr // the archive failed, which says nothing about the file
+		}
 		return res, err
 	}
 	ares.archived = true

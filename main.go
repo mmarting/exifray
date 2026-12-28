@@ -48,7 +48,7 @@ func main() {
 	output := flag.String("output", "", "Output file path")
 	flag.StringVar(output, "o", "", "Output file path")
 
-	proxy := flag.String("proxy", "", "HTTP/SOCKS5 proxy URL")
+	proxy := flag.String("proxy", "", "Proxy URL (http:// or socks5://)")
 
 	rateLimit := flag.Float64("rate-limit", 0, "Max requests per second (0 = unlimited)")
 
@@ -103,7 +103,7 @@ func main() {
 	cacheTTL := flag.Int("cache-ttl", 0, "Expire cached entries after this many days (0 = never)")
 	cacheDiscTTL := flag.Int("cache-discovery-ttl", 24, "Hours a cached URL list stays usable")
 	localDir := flag.String("dir", "", "Scan files in a local directory instead of the network")
-	archiveOnly := flag.Bool("archive-only", false, "Fetch from the Wayback Machine without trying the live host")
+	archiveOnly := flag.Bool("archive-only", false, "Read everything from the Wayback Machine, without connecting to the target")
 	webhook := flag.String("webhook", "", "POST a summary to this URL when findings exist")
 	htmlReport := flag.Bool("html", false, "Also write report.html into --output-dir")
 	noHidden := flag.Bool("no-hidden", false, "Do not look for hidden content")
@@ -122,6 +122,11 @@ func main() {
 	if *version {
 		fmt.Printf("exifray v%s\n", Version)
 		os.Exit(0)
+	}
+
+	if err := checkProxy(*proxy); err != nil {
+		red.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 
 	// --- Collect domains ---
@@ -454,6 +459,12 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 			continue
 		}
 
+		if cfg.ArchiveOnly && sources.VisitsTarget(src.Name()) {
+			discovered[i].err = errArchiveOnly
+			close(done[i])
+			continue
+		}
+
 		dwg.Add(1)
 		dsem <- struct{}{}
 		go func(idx int, s sources.Source) {
@@ -533,6 +544,8 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 				}
 			} else if !cfg.Quiet {
 				switch {
+				case errors.Is(r.err, errArchiveOnly):
+					printSourceSkip(i+1, len(allSources), src.Label(), errArchiveOnly.Error())
 				case isDownstreamOutage(r.err.Error()):
 					printSourceSkip(i+1, len(allSources), src.Label(),
 						"service unavailable ("+r.err.Error()+")")
@@ -867,7 +880,7 @@ func liveHosts(ctx context.Context, hosts []string, n int) []string {
 // expandDiscoveredHosts crawls the subdomains that host-yielding sources found,
 // plus any host seen in a discovered URL, and returns the file URLs found.
 func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *Fetcher, discovered []string) ([]string, int) {
-	if cfg.ExpandHosts <= 0 {
+	if cfg.ExpandHosts <= 0 || cfg.ArchiveOnly {
 		sources.DiscoveredHosts() // drain so the next domain starts clean
 		return nil, 0
 	}

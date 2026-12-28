@@ -132,6 +132,8 @@ var (
 	errExcluded     = errors.New("excluded by --exclude")
 	errLeavesTarget = errors.New("redirects out of the target domain (allow it with --follow-external, or name the domain with -d)")
 	errRefused      = errors.New("the site refuses automated requests")
+	errArchiveOnly  = errors.New("needs a connection to the site, left out by --archive-only")
+	errNotArchived  = errors.New("not in the Wayback Machine")
 )
 
 // maxRefusals is how many 403 or 429 in a row mean that a host does not want
@@ -191,6 +193,8 @@ type targetTransport struct {
 	domains []string
 	headers []header
 	exclude []string
+	// archiveOnly refuses every connection to the target.
+	archiveOnly bool
 }
 
 func (t *targetTransport) owns(u *url.URL) bool { return t.domainOf(u) != "" }
@@ -212,6 +216,9 @@ func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	host := strings.ToLower(req.URL.Hostname())
 	domain := t.domainOf(req.URL)
 	own := domain != ""
+	if own && t.archiveOnly {
+		return nil, errArchiveOnly
+	}
 	if own && hostRefuses(host, domain) {
 		return nil, errRefused
 	}
@@ -231,7 +238,7 @@ func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // notAskedFor reports whether an error is about the options of this run or the
 // mood of the site, and says nothing about the file.
 func notAskedFor(msg string) bool {
-	for _, e := range []error{errExcluded, errLeavesTarget, errRefused} {
+	for _, e := range []error{errExcluded, errLeavesTarget, errRefused, errArchiveOnly, errNotArchived} {
 		if strings.Contains(msg, e.Error()) {
 			return true
 		}

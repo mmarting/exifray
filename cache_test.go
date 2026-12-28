@@ -170,9 +170,7 @@ func TestArchiveOnlySkipsLiveHost(t *testing.T) {
 	}
 }
 
-func TestArchiveOnlyFallsBackWhenNothingArchived(t *testing.T) {
-	// With no snapshot there is nothing to be "only" about, so the live host
-	// is still the right answer.
+func TestArchiveOnlyNeverTouchesTheTarget(t *testing.T) {
 	var liveHits int32
 	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&liveHits, 1)
@@ -180,17 +178,39 @@ func TestArchiveOnlyFallsBackWhenNothingArchived(t *testing.T) {
 	}))
 	defer live.Close()
 
-	cfg := testConfig()
-	cfg.RangeFetch = false
-	cfg.ArchiveOnly = true
-	f := newFetcher(cfg, live.Client())
+	// The archive has old.pdf, though no source said so, and not new.pdf.
+	archive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/0id_/") || !strings.HasSuffix(r.URL.Path, "/old.pdf") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(minimalPDF("Archived"))
+	}))
+	defer archive.Close()
+	sources.SetArchiveBaseForTest(archive.URL)
+	t.Cleanup(func() { sources.SetArchiveBaseForTest("") })
 
-	res := extractMetadata(context.Background(), f, live.URL+"/unarchived.pdf")
-	if res.Fields["Author"] != "Live" {
-		t.Errorf("Author = %q, want the live copy", res.Fields["Author"])
+	cfg := testConfig()
+	cfg.ArchiveOnly = true
+	cfg.RangeFetch = true
+	f := newFetcher(cfg, live.Client())
+	if res := extractMetadata(context.Background(), f, live.URL+"/old.pdf"); res.Fields["Author"] != "Archived" {
+		t.Errorf("Author = %q (%s), want the archived copy", res.Fields["Author"], res.Error)
 	}
-	if atomic.LoadInt32(&liveHits) == 0 {
-		t.Error("live host was never contacted despite no snapshot existing")
+	for _, name := range []string{"/new.pdf", "/new.jpg", "/new.docx"} {
+		if res := extractMetadata(context.Background(), f, live.URL+name); res.Error != errNotArchived.Error() {
+			t.Errorf("%s: error %q, want %q", name, res.Error, errNotArchived)
+		}
+	}
+
+	// Whatever part of the tool asks, the connection is refused.
+	cfg.Domains = []string{"127.0.0.1"}
+	if resp, err := newHTTPClient(cfg).Get(live.URL + "/sitemap.xml"); err == nil {
+		resp.Body.Close()
+		t.Error("a request to the target went through")
+	}
+	if n := atomic.LoadInt32(&liveHits); n != 0 {
+		t.Errorf("the target got %d requests", n)
 	}
 }
 

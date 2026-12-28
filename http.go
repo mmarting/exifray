@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -65,6 +66,23 @@ func utlsDialTLS(tcpDial func(ctx context.Context, network, addr string) (net.Co
 
 		return tlsConn, nil
 	}
+}
+
+// checkProxy refuses a proxy that cannot be used. Without it, an address with
+// no scheme, such as 127.0.0.1:8080, would be a direct connection.
+func checkProxy(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid proxy %q (use http://host:port or socks5://host:port)", raw)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return nil
+	}
+	return fmt.Errorf("unsupported proxy scheme %q (use http:// or socks5://)", u.Scheme)
 }
 
 // newHTTPClient creates an http.Client with uTLS fingerprinting, optional proxy, and rate limiting.
@@ -139,7 +157,7 @@ func newHTTPClient(cfg *Config) *http.Client {
 		transport = &browserTransport{h2: h2Transport, h1: h1Transport}
 	}
 
-	target := &targetTransport{base: transport, domains: cfg.Domains, headers: cfg.Headers, exclude: cfg.Exclude}
+	target := &targetTransport{base: transport, domains: cfg.Domains, headers: cfg.Headers, exclude: cfg.Exclude, archiveOnly: cfg.ArchiveOnly}
 	client := &http.Client{
 		Transport: target,
 		// No global Timeout here, each request uses context.WithTimeout instead.
