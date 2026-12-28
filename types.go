@@ -35,6 +35,7 @@ const (
 	CategoryClassification FindingCategory = "Classification"
 	CategoryRevision       FindingCategory = "Revisions"
 	CategoryHidden         FindingCategory = "Hidden content"
+	CategoryUpload         FindingCategory = "Files sent by visitors"
 )
 
 // MetadataResult holds extracted metadata from a single file.

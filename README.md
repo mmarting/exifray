@@ -97,6 +97,7 @@ A hidden sheet is not a problem by itself. Findings go up in severity when the c
 | GPS | Coordinates of photos and videos |
 | Secrets, Classification | Strings that look like credentials, labels such as "Internal Use Only" |
 | Revisions | Metadata that a later save replaced |
+| Files sent by visitors | Folders where a form of the site keeps what people send, such as CVs. The files are listed, not what they say |
 
 It also reads images (EXIF, IPTC, XMP), audio and video, Windows programs, RTF and email files.
 

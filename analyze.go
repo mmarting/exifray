@@ -11,6 +11,7 @@ var (
 	emailRegex   = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
 	windowsPath  = regexp.MustCompile(`[A-Z]:\\[^\s"',;]{2,}\\[^\s"',;]+`)
 	linuxPath    = regexp.MustCompile(`/(?:home|Users|tmp|var|etc|opt|srv|mnt)/[^\s"',;<>]+`)
+	inWebAddress = regexp.MustCompile(`[A-Za-z0-9._~%-]`)
 	uncPath      = regexp.MustCompile(`\\\\[a-zA-Z0-9._\-]+\\[a-zA-Z0-9._\-\\]+`)
 	privateIPv4  = regexp.MustCompile(`(?:^|[^0-9])(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?:[^0-9]|$)`)
 	internalHost = regexp.MustCompile(`(?i)(?:^|[\s,;])([a-z0-9\-]+\.(?:internal|local|corp|intranet|lan|private|home)\b)`)
@@ -103,11 +104,16 @@ func analyzeFindings(results []MetadataResult) []Finding {
 	var findings []Finding
 
 	for _, r := range results {
-		if r.Error != "" || (len(r.Fields) == 0 && len(r.Hidden) == 0) {
+		if r.Error != "" {
 			continue
 		}
 
 		filePath := shortenURL(r.URL)
+
+		findings = append(findings, detectUploads(r, filePath)...)
+		if len(r.Fields) == 0 && len(r.Hidden) == 0 {
+			continue
+		}
 
 		findings = append(findings, detectHidden(r, filePath)...)
 
@@ -678,8 +684,12 @@ func detectPaths(r MetadataResult, filePath string) []Finding {
 				})
 			}
 		}
-		for _, match := range linuxPath.FindAllString(val, -1) {
-			if !seen[match] {
+		for _, at := range linuxPath.FindAllStringIndex(val, -1) {
+			// In "example.com/news/home/2016/" it is part of a web address.
+			if at[0] > 0 && inWebAddress.MatchString(val[at[0]-1:at[0]]) {
+				continue
+			}
+			if match := val[at[0]:at[1]]; !seen[match] {
 				seen[match] = true
 				findings = append(findings, Finding{
 					Category: CategoryPath,
@@ -917,6 +927,10 @@ var vendorTokens = []string{
 	"quartz", "cups-pdf", "chromium", "webkit", "gecko", "openpdf",
 }
 
+// replacedText finds a replaced value that says something. Every save changes
+// the dates, and often the program too.
+var replacedText = regexp.MustCompile(`rev-\d+ (?:Title|Author|Subject|Keywords|Creator|Company|Manager)=\S`)
+
 // detectSupersededContent reports documents that still carry an earlier
 // generation of themselves.
 //
@@ -936,7 +950,7 @@ func detectSupersededContent(r MetadataResult, filePath string) []Finding {
 		})
 	}
 
-	if val, ok := r.Fields["PriorRevisionMetadata"]; ok && strings.TrimSpace(val) != "" {
+	if val, ok := r.Fields["PriorRevisionMetadata"]; ok && replacedText.MatchString(val) {
 		findings = append(findings, Finding{
 			Category:   CategoryRevision,
 			Severity:   SeverityNotable,

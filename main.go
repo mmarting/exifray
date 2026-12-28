@@ -682,6 +682,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 	}
 
 	// --- Analyze ---
+	withholdUploads(results)
 	findings := analyzeFindings(results)
 	findings = append(findings, disallowedFindings(domain)...)
 	findings = filterBySeverity(findings, cfg.MinSeverity)
@@ -1391,6 +1392,7 @@ func processURLs(ctx context.Context, cfg *Config, urls []string, f *Fetcher) in
 		}
 	}
 
+	withholdUploads(results)
 	findings := filterBySeverity(analyzeFindings(results), cfg.MinSeverity)
 	findings = applyDiff(cfg, findings)
 	scoreFindings(findings)

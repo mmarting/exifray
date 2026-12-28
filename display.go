@@ -173,6 +173,7 @@ func printDedup(unique int) {
 
 // categoryOrder defines the display order of finding categories.
 var categoryOrder = []FindingCategory{
+	CategoryUpload,
 	CategoryGPS,
 	CategoryUser,
 	CategoryEmail,
