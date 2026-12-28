@@ -160,6 +160,10 @@ func (c *Cache) Get(rawURL string) (MetadataResult, bool) {
 // Put stores a result. Transient failures are not cached: a timeout says
 // nothing durable about the file, and caching it would make a retry pointless.
 func (c *Cache) Put(res MetadataResult) {
+	// What visitors sent stays out of the disk too.
+	if _, sure := uploadFolder(res.URL); sure && !showHidden {
+		return
+	}
 	if c == nil || c.bypass || res.URL == "" {
 		return
 	}

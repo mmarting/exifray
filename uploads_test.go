@@ -86,3 +86,18 @@ func TestWebAddressIsNotAnInternalPath(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadsStayOutOfTheCache(t *testing.T) {
+	c, _ := newCache(t.TempDir(), 0)
+	sent := "https://example.com/uploads/WebCVApplication/1.pdf"
+	own := "https://example.com/docs/report.pdf"
+	for _, u := range []string{sent, own} {
+		c.Put(MetadataResult{URL: u, Fields: map[string]string{"Author": "Laura Sample"}})
+	}
+	if _, ok := c.Get(sent); ok {
+		t.Error("the content of a file that a visitor sent was kept on disk")
+	}
+	if _, ok := c.Get(own); !ok {
+		t.Error("a document of the site was not cached")
+	}
+}
