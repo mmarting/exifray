@@ -976,3 +976,35 @@ func TestLinksWithoutExtension(t *testing.T) {
 		}
 	}
 }
+
+// Sites that draw their menus with JavaScript have the links as data.
+func TestLinksInPageData(t *testing.T) {
+	page := `<div data-props="{&quot;links&quot;:[{&quot;href&quot;:&quot;/en/reports&quot;},{&quot;href&quot;:&quot;\/docs\/guide.pdf&quot;}]}"></div>
+		<button data-href="/files/prices.xlsx">Prices</button><img src="/logo.png" data-src="/logo2.png">
+		<script type="application/json">{"url":"https:\/\/127.0.0.1\/en\/investors","pdf":"/a/b.pdf?v=1"}</script>
+		<script>var a="/api/not-a-page"; load("/static/terms.docx"); push([1,"{\"u\":\"/deep/form.pdf\"}"])</script>
+		<a href="/about">About</a>`
+	asked := make(chan string, 50)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.Path
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/" {
+			fmt.Fprint(w, page)
+		}
+	}))
+	defer srv.Close()
+	sources.SetExtensions([]string{".pdf", ".xlsx", ".docx"})
+	defer sources.SetExtensions(nil)
+
+	got := strings.Join(sources.ExtractFileLinks(context.Background(), srv.Client(), srv.URL+"/", "127.0.0.1"), " ")
+	for _, want := range []string{"/docs/guide.pdf", "/files/prices.xlsx", "/a/b.pdf?v=1", "/static/terms.docx", "/deep/form.pdf"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s is not in %s", want, got)
+		}
+	}
+	for u, want := range map[string]bool{"https://a.org/logo.png": true, "https://a.org/main.css?v=2": true, "https://a.org/en/v2.0": false, "https://a.org/reports": false} {
+		if sources.IsStatic(u) != want {
+			t.Errorf("IsStatic(%s) = %v", u, !want)
+		}
+	}
+}

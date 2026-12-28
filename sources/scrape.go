@@ -147,7 +147,7 @@ func (s *Scrape) crawlable(rawURL, domain string) bool {
 		return false
 	}
 	// Do not follow links to the files themselves; they are the payload.
-	return !HasTargetExtension(rawURL) && !IsDownload(rawURL)
+	return !HasTargetExtension(rawURL) && !IsDownload(rawURL) && !IsStatic(rawURL)
 }
 
 // crawlPage fetches one URL and splits what it finds into pages worth
@@ -231,11 +231,45 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 		pending.url = ""
 	}
 
+	// embed keeps the addresses found in the data of the page. Code is full of
+	// paths that are not pages, so only documents are taken from it.
+	embed := func(data string, pages bool) {
+		for _, raw := range embeddedLinks(data) {
+			resolved := resolveURL(base, raw)
+			if resolved == "" || seen[resolved] {
+				continue
+			}
+			u, err := url.Parse(resolved)
+			if err != nil || !InScope(u.Host, domain) {
+				continue
+			}
+			switch {
+			case HasTargetExtension(resolved):
+				assets = append(assets, resolved)
+			case looksLikeDownload(resolved, "", "", false) && !IsStatic(resolved):
+				MarkDownload(resolved)
+				assets = append(assets, resolved)
+			case pages:
+				links = append(links, resolved)
+			default:
+				continue
+			}
+			seen[resolved] = true
+		}
+	}
+	script := "" // the type of the script whose text comes next
+
 	for {
 		tt := tokenizer.Next()
 		if tt == html.ErrorToken {
 			break
 		}
+		if tt == html.TextToken && script != "" {
+			embed(string(tokenizer.Text()), strings.Contains(script, "json"))
+			script = ""
+			continue
+		}
+		script = ""
 		if pending.url != "" {
 			if tt == html.TextToken && pending.text.Len() < 400 {
 				pending.text.Write(tokenizer.Text())
@@ -255,6 +289,18 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 
 		t := tokenizer.Token()
 		tag := strings.ToLower(t.Data)
+		if tag == "script" {
+			script = "code"
+		}
+		for _, a := range t.Attr {
+			key := strings.ToLower(a.Key)
+			if tag == "script" && key == "type" && a.Val != "" {
+				script = strings.ToLower(a.Val)
+			}
+			if strings.HasPrefix(key, "data-") || strings.HasPrefix(strings.TrimSpace(a.Val), "{") {
+				embed(a.Val, true)
+			}
+		}
 		attrs, ok := urlAttrs[tag]
 		if !ok {
 			continue
@@ -320,6 +366,7 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 func (s *Scrape) extractFromJS(content string, base *url.URL, domain string) []string {
 	var out []string
 	seen := make(map[string]bool)
+	content = unescapeJSON.Replace(content)
 	for _, m := range jsURLPattern.FindAllStringSubmatch(content, 5000) {
 		resolved := resolveURL(base, m[1])
 		if resolved == "" || seen[resolved] || !HasTargetExtension(resolved) {

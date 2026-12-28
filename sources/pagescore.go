@@ -30,6 +30,9 @@ func PageScore(rawURL string) int {
 			score += 10
 		}
 	}
+	if strings.Contains(lower, ".js") {
+		score -= 20 // code last, the pages have the links in most sites
+	}
 	// A shallow path is usually a section index, which links onward.
 	depth := strings.Count(strings.TrimSuffix(lower, "/"), "/")
 	if depth <= 4 {

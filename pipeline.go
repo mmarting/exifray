@@ -22,7 +22,7 @@ func harvestKnownPages(ctx context.Context, cfg *Config, domain string, f *Fetch
 	seen := make(map[string]bool)
 	var pages []string
 	for _, u := range discovered {
-		if sources.HasTargetExtension(u) || sources.IsDownload(u) {
+		if sources.HasTargetExtension(u) || sources.IsDownload(u) || sources.IsStatic(u) {
 			continue
 		}
 		parsed, err := url.Parse(u)
