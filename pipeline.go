@@ -6,49 +6,10 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/mmarting/exifray/sources"
 )
-
-// Harvesting the pages that discovery already found.
-//
-// Every source returns URLs; the extension filter keeps the files and drops
-// everything else. On one site that meant discarding 1,214 sitemap entries
-// and 1,783 Common Crawl URLs, around three thousand pages known to exist on
-// the target, and then asking the crawler to rediscover the site from the
-// root within a 60-page budget.
-//
-// Those pages are the cheapest lead available: something else has already
-// proved they exist, and a page is where a link to a document lives.
-
-// pageWorthVisiting ranks a known page by how likely it is to link to
-// documents.
-var pageKeywords = []string{
-	"report", "annual", "policy", "policies", "publication", "document",
-	"download", "resource", "investor", "governance", "compliance", "legal",
-	"press", "news", "media", "about", "corporate", "sustainability", "esg",
-	"careers", "hr", "tender", "procurement", "finance", "board", "regulatory",
-}
-
-func pageScore(rawURL string) int {
-	lower := strings.ToLower(rawURL)
-	score := 0
-	for _, kw := range pageKeywords {
-		if strings.Contains(lower, kw) {
-			score += 10
-		}
-	}
-	// A shallow path is usually a section index, which links onward.
-	depth := strings.Count(strings.TrimSuffix(lower, "/"), "/")
-	if depth <= 4 {
-		score += 4
-	} else if depth >= 7 {
-		score -= 3
-	}
-	return score
-}
 
 // harvestKnownPages visits the highest-value pages that discovery turned up
 // and returns the file URLs they link to.
@@ -81,7 +42,7 @@ func harvestKnownPages(ctx context.Context, cfg *Config, domain string, f *Fetch
 
 	scores := make(map[string]int, len(pages))
 	for _, p := range pages {
-		scores[p] = pageScore(p)
+		scores[p] = sources.PageScore(p)
 	}
 	sort.SliceStable(pages, func(i, j int) bool { return scores[pages[i]] > scores[pages[j]] })
 	total := len(pages)

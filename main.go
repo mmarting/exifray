@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -752,6 +753,9 @@ func discoverWithRetry(ctx context.Context, cfg *Config, src sources.Source, dom
 	// Discovery sources get 3x timeout, APIs like crt.sh and Wayback
 	// return large responses that need more time than file downloads.
 	discoverTimeout := cfg.Timeout * 3
+	if name := src.Name(); name == "scrape" || name == "sitemap" {
+		discoverTimeout = crawlBudget(cfg, 2)
+	}
 	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
 		dctx, dcancel := context.WithTimeout(ctx, discoverTimeout)
 		urls, err = src.Discover(dctx, domain, client)
@@ -791,6 +795,47 @@ func expandWithCache(ctx context.Context, cfg *Config, domain string, f *Fetcher
 		f.cache.PutDiscovery(domain, "host-expansion", urls, nil, nil)
 	}
 	return urls, hosts, false
+}
+
+// crawlBudget is the time a host gets when several are crawled at once. With
+// --rate-limit they all share the same allowance, so a fixed time would cut
+// every one of them short after a few pages.
+func crawlBudget(cfg *Config, atOnce int) time.Duration {
+	budget := cfg.Timeout * 4
+	if cfg.RateLimit > 0 {
+		// The pages, plus the usual folders and sitemaps.
+		requests := float64(atOnce * (cfg.CrawlPages + 30))
+		budget += time.Duration(requests / cfg.RateLimit * float64(time.Second))
+	}
+	return budget
+}
+
+// liveHosts returns the first n hosts that have an address. Certificate logs
+// are full of names that no longer exist.
+func liveHosts(ctx context.Context, hosts []string, n int) []string {
+	var live []string
+	for start := 0; start < len(hosts) && len(live) < n; start += 5 {
+		batch := hosts[start:minInt(start+5, len(hosts))]
+		ok := make([]bool, len(batch))
+		var wg sync.WaitGroup
+		for i, h := range batch {
+			wg.Add(1)
+			go func(i int, h string) {
+				defer wg.Done()
+				lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				addrs, err := net.DefaultResolver.LookupHost(lctx, h)
+				ok[i] = err == nil && len(addrs) > 0
+			}(i, h)
+		}
+		wg.Wait()
+		for i, h := range batch {
+			if ok[i] && len(live) < n {
+				live = append(live, h)
+			}
+		}
+	}
+	return live
 }
 
 // expandDiscoveredHosts crawls the subdomains that host-yielding sources found,
@@ -838,9 +883,7 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 	sort.SliceStable(hosts, func(i, j int) bool {
 		return hostInterest(hosts[i]) > hostInterest(hosts[j])
 	})
-	if len(hosts) > cfg.ExpandHosts {
-		hosts = hosts[:cfg.ExpandHosts]
-	}
+	hosts = liveHosts(ctx, hosts, cfg.ExpandHosts)
 
 	if !cfg.Quiet && !cfg.JSON {
 		printSection("Subdomain Expansion")
@@ -855,6 +898,7 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 	var (
 		mu   sync.Mutex
 		out  []string
+		cut  int
 		wg   sync.WaitGroup
 		sem  = make(chan struct{}, minInt(cfg.Workers, 10))
 		scr  = &sources.Scrape{}
@@ -871,7 +915,7 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			hctx, cancel := context.WithTimeout(ctx, cfg.Timeout*4)
+			hctx, cancel := context.WithTimeout(ctx, crawlBudget(cfg, minInt(len(hosts), cap(sem))))
 			defer cancel()
 
 			var found []string
@@ -881,15 +925,19 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 			if urls, err := smap.Discover(hctx, host, f.client); err == nil {
 				found = append(found, urls...)
 			}
-			if len(found) == 0 {
-				return
-			}
 			mu.Lock()
 			out = append(out, found...)
+			if hctx.Err() != nil {
+				cut++
+			}
 			mu.Unlock()
 		}(h)
 	}
 	wg.Wait()
+	if cut > 0 && !cfg.Quiet {
+		yellow.Fprintf(os.Stderr, "  [warn] ")
+		fmt.Fprintf(os.Stderr, "%d hosts ran out of time before the crawl ended\n", cut)
+	}
 
 	return out, len(hosts)
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // All the people, addresses and accounts in these tests are made up.
@@ -396,5 +397,17 @@ func TestExclude(t *testing.T) {
 		if got := excluded(u, p); got != want {
 			t.Errorf("excluded(%s) = %v", raw, got)
 		}
+	}
+}
+
+func TestCrawlBudgetFollowsRateLimit(t *testing.T) {
+	cfg := &Config{Timeout: 15 * time.Second, CrawlPages: 60}
+	if got := crawlBudget(cfg, 10); got != time.Minute {
+		t.Errorf("without a limit = %v", got)
+	}
+	// Ten hosts of 90 requests at 3 a second need five minutes.
+	cfg.RateLimit = 3
+	if got := crawlBudget(cfg, 10); got < 5*time.Minute {
+		t.Errorf("with a limit = %v", got)
 	}
 }

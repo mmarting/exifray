@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -84,6 +85,11 @@ func (s *Scrape) Discover(ctx context.Context, domain string, client *http.Clien
 	frontier := links
 	for depth := 0; depth < crawlDepth && pages < crawlMaxPages; depth++ {
 		var next []string
+		// The page budget rarely covers a whole site, so the pages that look
+		// like a list of documents go first.
+		sort.SliceStable(frontier, func(i, j int) bool {
+			return PageScore(frontier[i]) > PageScore(frontier[j])
+		})
 		for _, page := range frontier {
 			if ctx.Err() != nil || pages >= crawlMaxPages {
 				break
