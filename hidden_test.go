@@ -588,3 +588,22 @@ func TestHelperCellsAreMinor(t *testing.T) {
 		t.Errorf("help desk addresses: %v", k)
 	}
 }
+
+func TestOldFiguresAreMinor(t *testing.T) {
+	var b, c strings.Builder
+	for i := 2; i <= 150; i++ {
+		b.WriteString(row(i, "", fmt.Sprintf("Region %d", i), "10", fmt.Sprintf("%d.0999999", i)))
+		c.WriteString(row(i, "", fmt.Sprintf("Region %d", i), "10", fmt.Sprintf("Client %d", i)))
+	}
+	cols := `<cols><col min="3" max="3" hidden="1"/></cols><sheetData>`
+	for body, want := range map[string]Severity{b.String(): SeverityInfo, c.String(): SeverityInteresting} {
+		got := hiddenOf(zipOf(t, workbook("Other", "", cols+row(1, "", "Region", "Sales", "2019")+body+"</sheetData>", "<sheetData/>")))
+		if len(got) != 1 || got[0].Severity != want {
+			t.Errorf("want one %s item, got %+v", want, got)
+		}
+	}
+	one := "<sheetData>" + row(1, "", "Region", "Sales") + row(2, ` hidden="1"`, "thousands") + "</sheetData>"
+	if got := hiddenOf(zipOf(t, workbook("Other", "", one, "<sheetData/>"))); len(got) != 0 {
+		t.Errorf("one word is not a finding: %+v", got)
+	}
+}

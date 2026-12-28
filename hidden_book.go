@@ -126,15 +126,19 @@ func looksNumeric(s string) bool {
 	return true
 }
 
-// mostlyFormulas is true for helper cells, calculated from the ones in view.
-func mostlyFormulas(cells []bookCell) bool {
-	n := 0
+// helperCells is true for hidden cells that are calculated from the ones in
+// view, or that are only figures, such as the older quarters of a table.
+func helperCells(cells []bookCell) bool {
+	formulas, numbers := 0, 0
 	for _, c := range cells {
 		if c.formula {
-			n++
+			formulas++
+		}
+		if looksNumeric(c.text) {
+			numbers++
 		}
 	}
-	return n*2 > len(cells)
+	return formulas*2 > len(cells) || numbers*10 >= len(cells)*9
 }
 
 func countRows(cells []bookCell) int {
@@ -173,6 +177,9 @@ func (b *book) hiddenItems() []HiddenItem {
 			return
 		}
 		data := dataKinds(columns, left, rows)
+		if len(left) == 1 && len(data) == 0 && (kind == hiddenRows || kind == hiddenColumns) {
+			return // the unit of a table, or a title that was changed
+		}
 		sev := severityOf(data, len(left))
 		if quiet && len(data) == 0 {
 			sev = SeverityInfo
@@ -233,7 +240,7 @@ func (b *book) hiddenItems() []HiddenItem {
 			if s.filtered {
 				label = plural(n, "row", "rows") + " left out by a filter"
 			}
-			add(hiddenRows, onSheet, label, titles, cellTexts(inRows), n, mostlyFormulas(inRows))
+			add(hiddenRows, onSheet, label, titles, cellTexts(inRows), n, helperCells(inRows))
 		}
 		if len(inCols) > 0 {
 			cols := map[int]bool{}
@@ -241,7 +248,7 @@ func (b *book) hiddenItems() []HiddenItem {
 				cols[c.col] = true
 			}
 			add(hiddenColumns, onSheet, plural(len(cols), "hidden column", "hidden columns"),
-				colTitles, cellTexts(inCols), countRows(inCols), mostlyFormulas(inCols))
+				colTitles, cellTexts(inCols), countRows(inCols), helperCells(inCols))
 		}
 	}
 

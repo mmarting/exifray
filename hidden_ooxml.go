@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -483,6 +484,9 @@ func (p *ooxmlPackage) readExternal(name string) *bookTable {
 			t.source = r.target
 			if i := strings.LastIndexAny(t.source, `/\`); i >= 0 {
 				t.source = t.source[i+1:]
+			}
+			if name, err := url.PathUnescape(t.source); err == nil {
+				t.source = name
 			}
 		}
 	}
