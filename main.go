@@ -105,6 +105,13 @@ func main() {
 	archiveOnly := flag.Bool("archive-only", false, "Fetch from the Wayback Machine without trying the live host")
 	webhook := flag.String("webhook", "", "POST a summary to this URL when findings exist")
 	htmlReport := flag.Bool("html", false, "Also write report.html into --output-dir")
+	noHidden := flag.Bool("no-hidden", false, "Do not look for hidden content")
+	flag.BoolVar(&showHidden, "show-hidden", false, "Show the hidden values without masking them")
+	docsOnly := flag.Bool("docs", false, "Only documents, no images or video")
+	exclude := flag.String("exclude", "", "Hosts that get no request, comma-separated (*.dev.example.com)")
+	followExternal := flag.Bool("follow-external", false, "Follow redirects out of the target domain")
+	var headers headerFlag
+	flag.Var(&headers, "H", "Extra header for the target, repeatable (\"X-Bug-Bounty: user\")")
 	combined := flag.Bool("combined", false, "Merge results across all scanned domains into one report")
 
 	flag.Usage = printUsage
@@ -184,12 +191,6 @@ func main() {
 	if apiCfg.OTXAPIKey != "" {
 		keys["otx_api_key"] = apiCfg.OTXAPIKey
 	}
-	if apiCfg.GoogleAPIKey != "" {
-		keys["google_api_key"] = apiCfg.GoogleAPIKey
-	}
-	if apiCfg.GoogleCX != "" {
-		keys["google_cx"] = apiCfg.GoogleCX
-	}
 	if apiCfg.GitHubToken != "" {
 		keys["github_token"] = apiCfg.GitHubToken
 	}
@@ -203,6 +204,9 @@ func main() {
 
 	// --- Config ---
 	exts := DefaultExtensions
+	if *docsOnly {
+		exts = docsOnlyExtensions
+	}
 	if *extensions != "" {
 		exts = parseExtensions(*extensions)
 	}
@@ -253,6 +257,10 @@ func main() {
 		Webhook:          *webhook,
 		HTMLReport:       *htmlReport,
 		Combined:         *combined,
+		Hidden:           !*noHidden,
+		Headers:          headers,
+		Exclude:          parseHosts(*exclude),
+		FollowExternal:   *followExternal,
 	}
 
 	// Hand scan-wide settings to the sources package so they can filter
@@ -288,6 +296,7 @@ func main() {
 		os.Exit(2)
 	}
 	cache.SetDiscoveryTTL(*cacheDiscTTL)
+	cache.SetHidden(cfg.Hidden, showHidden)
 	fetcher := newFetcher(cfg, client).withCache(cache)
 
 	totalFindings := 0
@@ -295,6 +304,10 @@ func main() {
 		totalFindings += processLocalDir(ctx, cfg, client, cfg.LocalDir)
 	} else if cfg.URLsFile != "" {
 		urls := readURLsFromFile(cfg.URLsFile)
+		// The hosts of the list are the target.
+		cfg.Domains = hostsOf(urls)
+		client = newHTTPClient(cfg)
+		fetcher = newFetcher(cfg, client).withCache(cache)
 		if len(urls) == 0 {
 			red.Fprintf(os.Stderr, "Error: no valid URLs found in %s\n", cfg.URLsFile)
 			os.Exit(1)
@@ -549,8 +562,18 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 		})
 	}
 
+	// --- Crawl the subdomains that the sources found ---
+	if expanded, hosts, cached := expandWithCache(ctx, cfg, domain, f, allURLs); len(expanded) > 0 {
+		allURLs = append(allURLs, expanded...)
+		count := len(filterByExtension(expanded, cfg.Extensions))
+		sourceResults = append(sourceResults, SourceResult{Name: "subdomains", Label: "Subdomain Expansion", Count: count})
+		if !cfg.Quiet && !cfg.JSON && !cached {
+			printExpansion(hosts, count)
+		}
+	}
+
 	// --- Dedup & filter ---
-	uniqueURLs := dedup(allURLs)
+	uniqueURLs := dropExcluded(dedup(allURLs), cfg.Exclude)
 	filteredURLs := filterByExtension(uniqueURLs, cfg.Extensions)
 
 	// Rank and prune before any limit is applied, so --limit keeps the most
@@ -793,6 +816,11 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 			if sources.InScope(h, domain) {
 				hostSet[h] = true
 			}
+		}
+	}
+	for h := range hostSet {
+		if hostExcluded(h, cfg.Exclude) {
+			delete(hostSet, h)
 		}
 	}
 	// The apex is already covered by the ordinary scrape source.
@@ -1050,7 +1078,7 @@ func extractAll(ctx context.Context, cfg *Config, urls []string, f *Fetcher, bar
 
 			res := extractMetadata(ctx, f, fileURL)
 			results[idx] = res
-			if cfg.Stream && res.Error == "" && len(res.Fields) > 0 {
+			if cfg.Stream && res.Error == "" && (len(res.Fields) > 0 || len(res.Hidden) > 0) {
 				streamMu.Lock()
 				emitStreamRecord(res)
 				streamMu.Unlock()

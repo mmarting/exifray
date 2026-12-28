@@ -29,6 +29,9 @@ type cacheEntry struct {
 	Fields    map[string]string `json:"fields,omitempty"`
 	Error     string            `json:"error,omitempty"`
 	Archived  bool              `json:"archived,omitempty"`
+	// Hidden is stored as it is shown, masked.
+	Hidden    []HiddenItem `json:"hidden,omitempty"`
+	HiddenRun bool         `json:"hidden_run,omitempty"`
 }
 
 // Cache stores extraction results between runs.
@@ -47,6 +50,10 @@ type Cache struct {
 	// degraded names sources whose fresh result was worse than the stored one
 	// and was therefore not written.
 	degraded []string
+
+	// hidden says whether this run looks for hidden content.
+	hidden bool
+	bypass bool
 }
 
 // newCache prepares the cache directory. A nil Cache is valid and does nothing,
@@ -73,6 +80,15 @@ func (c *Cache) SetDiscoveryTTL(hours int) {
 	c.discoveryTTL = time.Duration(hours) * time.Hour
 }
 
+// SetHidden says whether this run looks for hidden content. A run that shows
+// the values does not use the cache, which only has them masked.
+func (c *Cache) SetHidden(on, show bool) {
+	if c == nil {
+		return
+	}
+	c.hidden, c.bypass = on, show
+}
+
 // path returns the file backing a URL. Entries are sharded across two levels
 // so a directory never accumulates a million files.
 func (c *Cache) path(rawURL string) string {
@@ -83,7 +99,7 @@ func (c *Cache) path(rawURL string) string {
 
 // Get returns a cached result for a URL, if one is present and fresh.
 func (c *Cache) Get(rawURL string) (MetadataResult, bool) {
-	if c == nil {
+	if c == nil || c.bypass {
 		return MetadataResult{}, false
 	}
 	data, err := os.ReadFile(c.path(rawURL))
@@ -107,12 +123,22 @@ func (c *Cache) Get(rawURL string) (MetadataResult, bool) {
 		return MetadataResult{}, false
 	}
 
+	// An entry from a run that did not look for hidden content does not
+	// answer this one.
+	if c.hidden && !e.HiddenRun && e.Error == "" {
+		c.mu.Lock()
+		c.misses++
+		c.mu.Unlock()
+		return MetadataResult{}, false
+	}
+
 	c.mu.Lock()
 	c.hits++
 	c.mu.Unlock()
 	return MetadataResult{
 		URL:      rawURL,
 		Fields:   e.Fields,
+		Hidden:   e.Hidden,
 		Error:    e.Error,
 		Archived: e.Archived,
 	}, true
@@ -121,7 +147,7 @@ func (c *Cache) Get(rawURL string) (MetadataResult, bool) {
 // Put stores a result. Transient failures are not cached: a timeout says
 // nothing durable about the file, and caching it would make a retry pointless.
 func (c *Cache) Put(res MetadataResult) {
-	if c == nil || res.URL == "" {
+	if c == nil || c.bypass || res.URL == "" {
 		return
 	}
 	if res.Error != "" && (isRetryableError(res.Error) || res.Error == "not attempted") {
@@ -132,6 +158,8 @@ func (c *Cache) Put(res MetadataResult) {
 		URL:       res.URL,
 		FetchedAt: time.Now().UTC(),
 		Fields:    res.Fields,
+		Hidden:    res.Hidden,
+		HiddenRun: c.hidden,
 		Error:     res.Error,
 		Archived:  res.Archived,
 	}

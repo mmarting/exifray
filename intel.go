@@ -1193,6 +1193,7 @@ func linkByTemplate(results []MetadataResult) []TemplateGroup {
 var documentExtensions = map[string]bool{
 	".pdf": true, ".docx": true, ".doc": true, ".xlsx": true, ".xls": true,
 	".pptx": true, ".ppt": true, ".odt": true, ".ods": true, ".odp": true,
+	".docm": true, ".xlsm": true, ".pptm": true,
 }
 
 // assessHygiene reports whether the target strips metadata before publishing.

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/fatih/color"
@@ -29,7 +30,7 @@ _/ __ \\  \/  / |  \   __\\_  __ \__  \<   |  |
 
 func printBanner() {
 	fmt.Fprint(os.Stderr, banner)
-	dim.Fprintf(os.Stderr, "  v%s — metadata discovery tool by Martín Martín (mmartin.me)\n\n", Version)
+	dim.Fprintf(os.Stderr, "  v%s, metadata and hidden content of published documents\n  by Martín Martín (mmartin.me)\n\n", Version)
 }
 
 func printUsage() {
@@ -43,9 +44,17 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "      --dir string          Scan files in a local directory instead of the network\n")
 	fmt.Fprintf(os.Stderr, "  -s, --sources string      Sources to use (default \"all\")\n")
 	fmt.Fprintf(os.Stderr, "  -e, --extensions string   File extensions, replacing the defaults\n")
-	fmt.Fprintf(os.Stderr, "      --ext-add string      File extensions to add to the defaults\n\n")
+	fmt.Fprintf(os.Stderr, "      --ext-add string      File extensions to add to the defaults\n")
+	fmt.Fprintf(os.Stderr, "      --docs                Only documents, no images or video\n\n")
+	fmt.Fprintf(os.Stderr, "Target:\n")
+	fmt.Fprintf(os.Stderr, "  -H string                 Extra header for the target, repeatable (\"X-Bug-Bounty: user\")\n")
+	fmt.Fprintf(os.Stderr, "      --exclude string      Hosts that get no request (*.dev.example.com,shop.example.com)\n")
+	fmt.Fprintf(os.Stderr, "      --follow-external     Follow redirects out of the target domain\n\n")
+	fmt.Fprintf(os.Stderr, "Hidden content:\n")
+	fmt.Fprintf(os.Stderr, "      --show-hidden         Show the hidden values, which are masked by default\n")
+	fmt.Fprintf(os.Stderr, "      --no-hidden           Do not look for it (documents are then not downloaded whole)\n\n")
 	fmt.Fprintf(os.Stderr, "Discovery:\n")
-	fmt.Fprintf(os.Stderr, "      --expand-hosts int    Crawl this many discovered subdomains (default 25, 0 disables)\n")
+	fmt.Fprintf(os.Stderr, "      --expand-hosts int    Crawl this many discovered subdomains (default 5, 0 disables)\n")
 	fmt.Fprintf(os.Stderr, "      --crawl-depth int     Crawl depth per host (default 2)\n")
 	fmt.Fprintf(os.Stderr, "      --crawl-pages int     Max pages crawled per host (default 60)\n")
 	fmt.Fprintf(os.Stderr, "      --crawl-known int     Visit N pages other sources found, for document links (default 150)\n")
@@ -93,16 +102,17 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  Free:  wayback, commoncrawl, otx, urlscan, scrape, sitemap, hackertarget,\n")
 	fmt.Fprintf(os.Stderr, "         crtsh, certspotter, rapiddns, duckduckgo, passivedns, robotshistory\n")
 	fmt.Fprintf(os.Stderr, "  Opt-in: buckets (probes third-party cloud storage; -s buckets)\n")
-	fmt.Fprintf(os.Stderr, "  Keyed: virustotal, google, brave, github, chaos\n\n")
+	fmt.Fprintf(os.Stderr, "  Keyed: virustotal, brave, github, chaos\n\n")
 	fmt.Fprintf(os.Stderr, "Config:\n")
 	fmt.Fprintf(os.Stderr, "  API keys are stored in ~/.exifray.conf (created on first run).\n")
-	fmt.Fprintf(os.Stderr, "  Supported keys: vt_api_key, urlscan_api_key, otx_api_key, google_api_key,\n")
-	fmt.Fprintf(os.Stderr, "                  google_cx, brave_api_key, github_token, chaos_api_key\n\n")
+	fmt.Fprintf(os.Stderr, "  Supported keys: vt_api_key, urlscan_api_key, otx_api_key,\n")
+	fmt.Fprintf(os.Stderr, "                  brave_api_key, github_token, chaos_api_key\n\n")
 	fmt.Fprintf(os.Stderr, "Stdin:\n")
 	fmt.Fprintf(os.Stderr, "  Reads domains from stdin when piped and no -d/-l/-u is given.\n\n")
 	fmt.Fprintf(os.Stderr, "Examples:\n")
 	fmt.Fprintf(os.Stderr, "  exifray -d example.com\n")
 	fmt.Fprintf(os.Stderr, "  exifray -d example.com --json -o results.json\n")
+	fmt.Fprintf(os.Stderr, "  exifray -d example.com --docs --rate-limit 2 -H \"X-Bug-Bounty: user\"\n")
 	fmt.Fprintf(os.Stderr, "  exifray -d example.com --output-dir ./loot --min-severity interesting\n")
 	fmt.Fprintf(os.Stderr, "  exifray -l domains.txt -w 50 --sources wayback,scrape,sitemap\n")
 	fmt.Fprintf(os.Stderr, "  exifray --urls file_urls.txt --show-urls\n")
@@ -179,6 +189,7 @@ var categoryOrder = []FindingCategory{
 	CategorySecret,
 	CategoryClassification,
 	CategoryRevision,
+	CategoryHidden,
 }
 
 // dedupFinding groups a finding by its display value for dedup purposes.
@@ -198,7 +209,7 @@ func printFindings(findings []Finding, showURLs bool) {
 
 	for _, cat := range categoryOrder {
 		items, ok := groups[cat]
-		if !ok || len(items) == 0 {
+		if !ok || len(items) == 0 || cat == CategoryHidden {
 			continue
 		}
 		fmt.Fprintln(os.Stderr)
@@ -261,6 +272,10 @@ func printQuietFinding(f Finding) {
 	if f.Category == CategoryGPS {
 		lat, lon := f.Details["Latitude"], f.Details["Longitude"]
 		fmt.Printf("[%s] %s, %s https://maps.google.com/?q=%s,%s\n", f.Category, lat, lon, lat, lon)
+		return
+	}
+	if f.Category == CategoryHidden {
+		fmt.Printf("[%s] %s %s\n", f.Category, f.File, val)
 		return
 	}
 	fmt.Printf("[%s] %s\n", f.Category, val)
@@ -514,5 +529,83 @@ func printOpacity(withMeta, total int, hint string) {
 	dim.Fprintf(os.Stderr, "    %d of %d files carried no metadata at all\n", total-withMeta, total)
 	if hint != "" {
 		dim.Fprintf(os.Stderr, "    %s\n", hint)
+	}
+}
+
+// printHidden shows what each document has and the reader does not see.
+func printHidden(findings []Finding) {
+	byFile := map[string][]Finding{}
+	var files []string
+	for _, f := range findings {
+		if f.Category != CategoryHidden {
+			continue
+		}
+		if len(byFile[f.File]) == 0 {
+			files = append(files, f.File)
+		}
+		byFile[f.File] = append(byFile[f.File], f)
+	}
+	if len(files) == 0 {
+		return
+	}
+	worst := func(file string) int {
+		w := 0
+		for _, f := range byFile[file] {
+			w = max(w, severityRank[f.Severity])
+		}
+		return w
+	}
+	sort.SliceStable(files, func(i, j int) bool { return worst(files[i]) > worst(files[j]) })
+
+	printSection("Hidden content")
+	var minor []string
+	for _, file := range files {
+		if worst(file) == 0 {
+			minor = append(minor, file)
+			continue
+		}
+		fmt.Fprintln(os.Stderr)
+		bold.Fprintf(os.Stderr, "  %s\n", file)
+		items := byFile[file]
+		sort.SliceStable(items, func(i, j int) bool {
+			return severityRank[items[i].Severity] > severityRank[items[j].Severity]
+		})
+		for i, f := range items {
+			if i >= 6 {
+				dim.Fprintf(os.Stderr, "    and %d more\n", len(items)-i)
+				break
+			}
+			fmt.Fprintf(os.Stderr, "    reader sees  %s\n", f.Details["Sees"])
+			fmt.Fprint(os.Stderr, "    file has     ")
+			switch f.Severity {
+			case SeverityNotable:
+				red.Fprintln(os.Stderr, f.Details["Value"])
+			case SeverityInteresting:
+				yellow.Fprintln(os.Stderr, f.Details["Value"])
+			default:
+				fmt.Fprintln(os.Stderr, f.Details["Value"])
+			}
+			for _, k := range []struct{ label, key string }{{"columns", "Columns"}, {"data", "Data"}, {"sample", "Sample"}} {
+				if v := f.Details[k.key]; v != "" {
+					dim.Fprintf(os.Stderr, "    %-12s", k.label)
+					fmt.Fprintf(os.Stderr, " %s\n", v)
+				}
+			}
+			if i+1 < len(items) && i < 5 {
+				fmt.Fprintln(os.Stderr)
+			}
+		}
+	}
+	if len(minor) == 0 {
+		return
+	}
+	fmt.Fprintln(os.Stderr)
+	dim.Fprintln(os.Stderr, "  Less important:")
+	for i, file := range minor {
+		if i >= 10 {
+			dim.Fprintf(os.Stderr, "    and %s, see --json\n", plural(len(minor)-i, "more file", "more files"))
+			break
+		}
+		dim.Fprintf(os.Stderr, "    %s: %s\n", file, byFile[file][0].Details["Value"])
 	}
 }

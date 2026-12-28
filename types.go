@@ -6,7 +6,7 @@ import (
 )
 
 // Version info
-const Version = "1.2.0"
+const Version = "2.0.0"
 
 // Severity levels for findings
 type Severity string
@@ -34,6 +34,7 @@ const (
 	CategorySecret         FindingCategory = "Secrets"
 	CategoryClassification FindingCategory = "Classification"
 	CategoryRevision       FindingCategory = "Revisions"
+	CategoryHidden         FindingCategory = "Hidden content"
 )
 
 // MetadataResult holds extracted metadata from a single file.
@@ -41,6 +42,8 @@ type MetadataResult struct {
 	URL    string            `json:"url"`
 	Fields map[string]string `json:"fields,omitempty"`
 	Error  string            `json:"error,omitempty"`
+	// Hidden is the content that is in the file and not on the page.
+	Hidden []HiddenItem `json:"hidden,omitempty"`
 	// Archived records that the bytes came from the Wayback Machine because
 	// the live host no longer serves the file. Omitted when false, so
 	// existing consumers of this structure are unaffected.
@@ -185,6 +188,15 @@ type Config struct {
 	Webhook string
 	// HTMLReport writes report.html alongside the other artifacts.
 	HTMLReport bool
+	// Hidden looks for content that the reader does not see, which needs the
+	// whole document and not only its metadata.
+	Hidden bool
+	// Headers go only to the target, never to the sources.
+	Headers []header
+	// Exclude names hosts that get no request at all.
+	Exclude []string
+	// FollowExternal lets a redirect leave the target domain.
+	FollowExternal bool
 	// Combined merges results across every domain in one run.
 	Combined bool
 }
@@ -213,7 +225,13 @@ var DefaultExtensions = []string{
 	// Images
 	".jpg", ".jpeg", ".png", ".gif", ".tiff", ".tif", ".bmp", ".webp", ".svg",
 	// Documents
-	".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+	".pdf", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".odt", ".ods", ".odp",
 	// Media
 	".mp3", ".mp4", ".avi", ".mov", ".wmv", ".flv",
+}
+
+// docsOnlyExtensions is what --docs looks for.
+var docsOnlyExtensions = []string{
+	".pdf", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm",
+	".odt", ".ods", ".odp", ".rtf",
 }

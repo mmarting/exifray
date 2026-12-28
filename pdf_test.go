@@ -114,7 +114,7 @@ func TestPDFCompressedObjectStream(t *testing.T) {
 	// PDF 1.5+ packs the object tree, /Info included, into a Flate-compressed
 	// /ObjStm. A substring scan cannot see it: "/Producer" is not present in
 	// the raw bytes at all.
-	inner := "<< /Author (Compressed Author) /Producer (xdvipdfmx (0.7.8)) >>"
+	inner := "<< /Author (Compressed Author) /Producer (xdvipdfmx (0.7.8)) >>" + strings.Repeat(" ", 200)
 	header := "4 0 "
 	payload := header + inner
 	first := len(header)

@@ -1,0 +1,322 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// All the people, addresses and accounts in these tests are made up.
+
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for name, body := range files {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func hiddenOf(data []byte) []HiddenItem {
+	r := MetadataResult{Fields: map[string]string{}}
+	extractHidden(data, &r)
+	return r.Hidden
+}
+
+func kinds(items []HiddenItem) string {
+	var s []string
+	for _, i := range items {
+		s = append(s, i.Kind+":"+string(i.Severity))
+	}
+	return strings.Join(s, " ")
+}
+
+func row(n int, attrs string, cells ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<row r="%d"%s>`, n, attrs)
+	for i, c := range cells {
+		fmt.Fprintf(&b, `<c r="%c%d" t="inlineStr"><is><t>%s</t></is></c>`, 'A'+i, n, c)
+	}
+	return b.String() + `</row>`
+}
+
+func workbook(second, state string, sheets ...string) map[string]string {
+	st := ""
+	if state != "" {
+		st = ` state="` + state + `"`
+	}
+	f := map[string]string{
+		"xl/workbook.xml": `<workbook xmlns:r="r"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="` + second + `" sheetId="2"` + st + ` r:id="rId2"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/>` +
+			`<Relationship Id="rId2" Type="x/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`,
+	}
+	for i, s := range sheets {
+		f[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = "<worksheet>" + s + "</worksheet>"
+	}
+	return f
+}
+
+func staff() string {
+	return "<sheetData>" + row(1, "", "Surname", "Email", "Salary") +
+		row(2, "", "Example", "laura@example.org", "41200") +
+		row(3, "", "Sample", "pedro@example.org", "38500") +
+		row(4, "", "Madeup", "ana@example.net", "52100") + "</sheetData>"
+}
+
+func TestHiddenSheet(t *testing.T) {
+	visible := "<sheetData>" + row(1, "", "Department", "People") + row(2, "", "Sales", "3") + "</sheetData>"
+	for _, state := range []string{"hidden", "veryHidden"} {
+		got := hiddenOf(zipOf(t, workbook("Staff", state, visible, staff())))
+		if len(got) != 1 || got[0].Kind != hiddenSheet || got[0].Severity != SeverityNotable {
+			t.Fatalf("%s: got %s", state, kinds(got))
+		}
+		if c := strings.Join(got[0].Columns, ","); c != "Surname,Email,Salary" {
+			t.Errorf("columns = %q", c)
+		}
+		for _, s := range got[0].Sample {
+			if strings.Contains(s, "laura") || strings.Contains(s, "41200") {
+				t.Errorf("the sample is not masked: %q", s)
+			}
+		}
+	}
+	if got := hiddenOf(zipOf(t, workbook("Staff", "", visible, staff()))); len(got) != 0 {
+		t.Errorf("nothing is hidden, got %s", kinds(got))
+	}
+	// The same data is on the visible sheet too.
+	if got := hiddenOf(zipOf(t, workbook("Copy", "hidden", staff(), staff()))); len(got) != 0 {
+		t.Errorf("the reader already sees it, got %s", kinds(got))
+	}
+}
+
+func TestHiddenSheetOfDropDownList(t *testing.T) {
+	form := "<sheetData>" + row(1, "", "Country") + "</sheetData>" +
+		`<dataValidations><dataValidation type="list" sqref="B1"><formula1>Lists!$A$1:$A$3</formula1></dataValidation></dataValidations>`
+	lists := "<sheetData>" + row(1, "", "Spain") + row(2, "", "France") + row(3, "", "Italy") + "</sheetData>"
+	for _, i := range hiddenOf(zipOf(t, workbook("Lists", "hidden", form, lists))) {
+		if i.Severity != SeverityInfo {
+			t.Errorf("a list of options is not a finding: %+v", i)
+		}
+	}
+}
+
+func TestHiddenRowsAndColumns(t *testing.T) {
+	sheet := `<cols><col min="3" max="3" hidden="1"/></cols><sheetData>` +
+		row(1, "", "Product", "Price", "Cost") + row(2, "", "Chair", "100", "61") +
+		row(3, ` hidden="1"`, "Secret table", "900", "310") + "</sheetData>"
+	got := hiddenOf(zipOf(t, workbook("Other", "", sheet, "<sheetData/>")))
+	var k []string
+	for _, i := range got {
+		k = append(k, i.Kind)
+	}
+	if s := strings.Join(k, " "); !strings.Contains(s, hiddenRows) || !strings.Contains(s, hiddenColumns) {
+		t.Errorf("got %q", s)
+	}
+}
+
+func TestHiddenPivotData(t *testing.T) {
+	f := workbook("Other", "", "<sheetData>"+row(1, "", "Total", "3")+"</sheetData>", "<sheetData/>")
+	f["xl/pivotCache/pivotCacheDefinition1.xml"] = `<pivotCacheDefinition xmlns:r="r" r:id="rId1"><cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="Deleted"/></cacheSource>` +
+		`<cacheFields count="2"><cacheField name="Surname"/><cacheField name="Email"/></cacheFields></pivotCacheDefinition>`
+	f["xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels"] = `<Relationships><Relationship Id="rId1" Type="x/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>`
+	f["xl/pivotCache/pivotCacheRecords1.xml"] = `<pivotCacheRecords><r><s v="Example"/><s v="laura@example.org"/></r><r><s v="Sample"/><s v="pedro@example.org"/></r><r><s v="Madeup"/><s v="ana@example.net"/></r></pivotCacheRecords>`
+	got := hiddenOf(zipOf(t, f))
+	if len(got) != 1 || got[0].Kind != hiddenPivot || got[0].Severity != SeverityNotable || !strings.Contains(got[0].Has, `"Deleted"`) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestHiddenWordText(t *testing.T) {
+	doc := func(inner string) []byte {
+		return zipOf(t, map[string]string{"word/document.xml": `<w:document><w:body><w:p><w:r><w:t>The final version.</w:t></w:r>` + inner + `</w:p></w:body></w:document>`})
+	}
+	if got := hiddenOf(doc(`<w:del><w:r><w:delText>We should not mention the outage of last week to them</w:delText></w:r></w:del>`)); len(got) != 1 || got[0].Kind != hiddenDeleted {
+		t.Errorf("deleted text: %s", kinds(got))
+	}
+	if got := hiddenOf(doc(`<w:r><w:rPr><w:vanish/></w:rPr><w:t>Internal note, the discount can go up to 40 percent</w:t></w:r>`)); len(got) != 1 || got[0].Kind != hiddenVanish {
+		t.Errorf("hidden text: %s", kinds(got))
+	}
+	if got := hiddenOf(doc("")); len(got) != 0 {
+		t.Errorf("clean document: %s", kinds(got))
+	}
+}
+
+func TestHiddenSlide(t *testing.T) {
+	got := hiddenOf(zipOf(t, map[string]string{
+		"ppt/presentation.xml":            `<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+		"ppt/_rels/presentation.xml.rels": `<Relationships><Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="x/slide" Target="slides/slide2.xml"/></Relationships>`,
+		"ppt/slides/slide1.xml":           `<p:sld><a:p><a:r><a:t>Results of the year</a:t></a:r></a:p></p:sld>`,
+		"ppt/slides/slide2.xml":           `<p:sld show="0"><a:p><a:r><a:t>Close the Sample office in March and tell nobody yet</a:t></a:r></a:p></p:sld>`,
+	}))
+	if len(got) != 1 || got[0].Kind != hiddenSlide {
+		t.Fatalf("got %s", kinds(got))
+	}
+}
+
+// pagePDF makes a PDF of one page with the given drawing instructions.
+func pagePDF(content, annots string) []byte {
+	return []byte(fmt.Sprintf(`%%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [%s] /Resources << /Font << /F1 4 0 R >> /ExtGState << /Soft << /ca 0.3 >> >> >> >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 32 /Widths [600] >>
+endobj
+5 0 obj
+<< /Length %d >>
+stream
+%s
+endstream
+endobj
+%s
+trailer
+<< /Root 1 0 R >>
+%%%%EOF
+`, annots, len(content), content, `6 0 obj
+<< /Type /Annot /Subtype /Square /Rect [95 695 400 715] /IC [0 0 0] >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Redact /Rect [95 695 400 715] >>
+endobj`))
+}
+
+func TestCoveredText(t *testing.T) {
+	const text = "BT /F1 12 Tf 100 700 Td (Laura Example, Sample Street) Tj ET\n"
+	for name, c := range map[string]struct {
+		content, annots string
+		want            bool
+	}{
+		"box over the text":         {text + "0 g 95 695 305 20 re f", "", true},
+		"dark gray box":             {text + "0.1 0.1 0.1 rg 95 695 305 20 re f", "", true},
+		"box drawn with lines":      {text + "0 g 95 695 m 400 695 l 400 715 l 95 715 l h f", "", true},
+		"black marker as in Word":   {"0 g 95 695 305 20 re f\n" + text, "", true},
+		"thick line":                {text + "0 G 20 w 95 705 m 400 705 l S", "", true},
+		"annotation of an editor":   {text, "6 0 R", true},
+		"redaction never applied":   {text, "7 0 R", true},
+		"no box":                    {text, "", false},
+		"underline":                 {text + "0 g 95 698 305 1 re f", "", false},
+		"translucent box":           {text + "q /Soft gs 0 g 95 695 305 20 re f Q", "", false},
+		"white box":                 {text + "1 g 95 695 305 20 re f", "", false},
+		"box somewhere else":        {text + "0 g 95 495 305 20 re f", "", false},
+		"white text on a dark band": {"0 g 95 695 305 20 re f 1 g\n" + text, "", false},
+		"box clipped out":           {text + "q 0 0 50 50 re W n 0 g 95 695 305 20 re f Q", "", false},
+		"box under an image":        {text + "0 g 95 695 305 20 re f 1 g 95 695 305 20 re f", "", false},
+		"title with a shadow":       {text + "0 g 95 695 305 20 re f 1 g\n" + text, "", false},
+	} {
+		got := hiddenOf(pagePDF(c.content, c.annots))
+		if (len(got) == 1) != c.want {
+			t.Errorf("%s: got %s, want a finding: %v", name, kinds(got), c.want)
+		}
+		if len(got) == 1 && got[0].Count < 20 {
+			t.Errorf("%s: only %d characters", name, got[0].Count)
+		}
+	}
+}
+
+func TestHiddenSurvivesBrokenFiles(t *testing.T) {
+	book := zipOf(t, workbook("Staff", "hidden", "<sheetData/>", staff()))
+	page := pagePDF("BT /F1 12 Tf (x) Tj ET 0 g 0 0 9 9 re f [ ( < << /", "3 0 R")
+	ole := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte{0xFF, 0, 9}, 700)...)
+	for _, file := range [][]byte{book, page, ole} {
+		for i := 0; i < len(file); i += 7 {
+			hiddenOf(file[:i])
+			c := append([]byte(nil), file...)
+			c[i] ^= 0x55
+			hiddenOf(c)
+		}
+	}
+}
+
+func TestHiddenFindingsAreKeptPerFile(t *testing.T) {
+	item := HiddenItem{Kind: hiddenRows, Severity: SeverityInteresting, Sees: "a", Has: "1 hidden row"}
+	f := analyzeFindings([]MetadataResult{
+		{URL: "https://example.com/a.xlsx", Hidden: []HiddenItem{item}},
+		{URL: "https://example.com/b.xlsx", Hidden: []HiddenItem{item}},
+	})
+	if n := len(dedupFindingsGlobal(f)); n != 2 {
+		t.Errorf("got %d findings, want one per file", n)
+	}
+}
+
+func TestCacheKnowsAboutHidden(t *testing.T) {
+	c, err := newCache(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := MetadataResult{URL: "https://example.com/a.xlsx", Fields: map[string]string{"Title": "x"}}
+	c.Put(res)
+	c.SetHidden(true, false)
+	if _, ok := c.Get(res.URL); ok {
+		t.Error("an entry without the hidden content must not answer")
+	}
+	res.Hidden = []HiddenItem{{Kind: hiddenRows}}
+	c.Put(res)
+	if got, ok := c.Get(res.URL); !ok || len(got.Hidden) != 1 {
+		t.Error("the hidden content is lost in the cache")
+	}
+	c.SetHidden(true, true)
+	if _, ok := c.Get(res.URL); ok {
+		t.Error("the cache only has masked values")
+	}
+}
+
+func TestTargetTransport(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Host+" "+r.Header.Get("X-Bug-Bounty"))
+	}))
+	defer srv.Close()
+	to, _ := url.Parse(srv.URL)
+	tr := &targetTransport{
+		base:    &http.Transport{Proxy: http.ProxyURL(to)},
+		domains: []string{"example.com"}, headers: []header{{"X-Bug-Bounty", "me"}}, exclude: []string{"*.dev.example.com"},
+	}
+	for u, blocked := range map[string]bool{
+		"http://www.example.com/": false, "http://archive.example.org/": false, "http://a.dev.example.com/": true,
+	} {
+		req, _ := http.NewRequest(http.MethodGet, u, nil)
+		resp, err := tr.RoundTrip(req)
+		if (err != nil) != blocked {
+			t.Errorf("%s: err = %v", u, err)
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+	}
+	all := strings.Join(got, "|")
+	if len(got) != 2 || !strings.Contains(all, "www.example.com me") || strings.Contains(all, "example.org me") {
+		t.Errorf("the header must reach the target only: %q", got)
+	}
+}
+
+func TestHeaderFlag(t *testing.T) {
+	var h headerFlag
+	if err := h.Set("X-Bug-Bounty: me"); err != nil || h[0] != (header{"X-Bug-Bounty", "me"}) {
+		t.Errorf("got %v, %v", h, err)
+	}
+	for _, bad := range []string{"no colon", ": x", "A: b\r\nC: d"} {
+		if h.Set(bad) == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}

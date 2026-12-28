@@ -139,14 +139,20 @@ func newHTTPClient(cfg *Config) *http.Client {
 		transport = &browserTransport{h2: h2Transport, h1: h1Transport}
 	}
 
+	target := &targetTransport{base: transport, domains: cfg.Domains, headers: cfg.Headers, exclude: cfg.Exclude}
 	client := &http.Client{
-		Transport: transport,
+		Transport: target,
 		// No global Timeout here — each request uses context.WithTimeout instead.
 		// A global Timeout kills the entire request (including body read), which
 		// causes failures on sources returning large responses (Wayback, crt.sh).
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return http.ErrUseLastResponse
+			}
+			// A file of the target can redirect to a server of someone else,
+			// which is usually out of the scope of the test.
+			if !cfg.FollowExternal && target.owns(via[0].URL) && !target.owns(req.URL) {
+				return errLeavesTarget
 			}
 			return nil
 		},

@@ -28,7 +28,6 @@ func Register(s Source) {
 // needsAPI lists source names that require API keys.
 var needsAPI = map[string]bool{
 	"virustotal": true,
-	"google":     true,
 	"github":     true,
 	"chaos":      true,
 	"brave":      true,

@@ -127,7 +127,8 @@ func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) Metadat
 
 	ext := strings.ToLower(path.Ext(urlPath(rawURL)))
 
-	if f.cfg.RangeFetch {
+	// What is hidden can be anywhere in a document, so those are read whole.
+	if f.cfg.RangeFetch && !(f.cfg.Hidden && hiddenFormats[ext]) {
 		if done := rangedExtract(ctx, f, rawURL, ext, &result); done {
 			return result
 		}
@@ -153,6 +154,9 @@ func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) Metadat
 	extractHTTPHeaders(res.header, &result)
 	result.Archived = res.archived
 	dispatchExtractor(ext, res.data, &result)
+	if f.cfg.Hidden {
+		extractHidden(res.data, &result)
+	}
 	finishResult(&result)
 	return result
 }
@@ -317,6 +321,27 @@ func dispatchExtractor(ext string, data []byte, result *MetadataResult) {
 
 	// A supplied image's photographer is not a member of staff.
 	detectStockImage(result)
+}
+
+// extractHidden looks for content that the page does not show.
+func extractHidden(data []byte, result *MetadataResult) {
+	switch {
+	case bytes.HasPrefix(data, []byte("PK\x03\x04")):
+		extractHiddenOOXML(data, result)
+		if len(result.Hidden) == 0 {
+			extractHiddenODF(data, result)
+		}
+	case bytes.HasPrefix(data, []byte{0xD0, 0xCF, 0x11, 0xE0}):
+		extractHiddenOLE(data, result)
+	case bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")):
+		extractHiddenPDF(data, result)
+	}
+}
+
+// hiddenFormats are the documents that can hide something.
+var hiddenFormats = map[string]bool{
+	".pdf": true, ".docx": true, ".xlsx": true, ".pptx": true, ".docm": true, ".xlsm": true, ".pptm": true,
+	".dotx": true, ".xltx": true, ".potx": true, ".xls": true, ".ods": true, ".odt": true,
 }
 
 // knownExtension reports whether the name already identifies a format with a

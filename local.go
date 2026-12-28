@@ -101,6 +101,9 @@ func extractLocalFile(ctx context.Context, cfg *Config, path string) MetadataRes
 	}
 
 	dispatchExtractor(strings.ToLower(filepath.Ext(path)), data, &result)
+	if cfg.Hidden {
+		extractHidden(data, &result)
+	}
 	finishResult(&result)
 	return result
 }
@@ -193,7 +196,7 @@ func extractAllLocal(ctx context.Context, cfg *Config, paths []string, bar Progr
 			defer func() { <-sem }()
 			res := extractLocalFile(ctx, cfg, path)
 			results[idx] = res
-			if cfg.Stream && res.Error == "" && len(res.Fields) > 0 {
+			if cfg.Stream && res.Error == "" && (len(res.Fields) > 0 || len(res.Hidden) > 0) {
 				streamMu.Lock()
 				emitStreamRecord(res)
 				streamMu.Unlock()

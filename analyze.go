@@ -102,11 +102,13 @@ func analyzeFindings(results []MetadataResult) []Finding {
 	var findings []Finding
 
 	for _, r := range results {
-		if r.Error != "" || len(r.Fields) == 0 {
+		if r.Error != "" || (len(r.Fields) == 0 && len(r.Hidden) == 0) {
 			continue
 		}
 
 		filePath := shortenURL(r.URL)
+
+		findings = append(findings, detectHidden(r, filePath)...)
 
 		findings = append(findings, detectGPS(r, filePath)...)
 		findings = append(findings, detectUsers(r, filePath)...)

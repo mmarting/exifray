@@ -40,7 +40,7 @@ func TestWriteArtifacts(t *testing.T) {
 		"users.txt":  "Ana Ruiz",
 		"urls.txt":   "https://a.com/x.docx",
 		"gps.kml":    "-3.703800,40.416800",
-		"report.md":  "# Metadata exposure — corp.com",
+		"report.md":  "# Metadata exposure: corp.com",
 	}
 	for name, needle := range want {
 		data, err := os.ReadFile(filepath.Join(base, name))

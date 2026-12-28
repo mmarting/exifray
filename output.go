@@ -36,6 +36,7 @@ func outputResults(cfg *Config, domain string, sourceResults []SourceResult, uni
 	}
 
 	// Text output: findings + summary to stderr
+	printHidden(findings)
 	printSection("Findings")
 	if len(uniqueFindings) == 0 {
 		dim.Fprintln(os.Stderr, "  No interesting findings.")
@@ -61,7 +62,7 @@ func outputJSON(cfg *Config, domain string, sourceResults []SourceResult, unique
 	// Filter metadata to only include entries with data
 	var metaWithData []MetadataResult
 	for _, m := range metadata {
-		if m.Error == "" && len(m.Fields) > 0 {
+		if m.Error == "" && (len(m.Fields) > 0 || len(m.Hidden) > 0) {
 			metaWithData = append(metaWithData, m)
 		}
 	}
@@ -106,6 +107,10 @@ func dedupFindingsGlobal(findings []Finding) []Finding {
 			key = string(f.Category) + "|" + f.Details["Latitude"] + "," + f.Details["Longitude"]
 		} else {
 			key = string(f.Category) + "|" + strings.ToLower(f.Details["Value"])
+			if f.Category == CategoryHidden {
+				// Two files with "1 hidden row" are two findings.
+				key += "|" + f.File
+			}
 		}
 		if !seen[key] {
 			seen[key] = true
@@ -148,7 +153,7 @@ func outputToFile(cfg *Config, domain string, sourceResults []SourceResult, uniq
 
 	var metaWithData []MetadataResult
 	for _, m := range metadata {
-		if m.Error == "" && len(m.Fields) > 0 {
+		if m.Error == "" && (len(m.Fields) > 0 || len(m.Hidden) > 0) {
 			metaWithData = append(metaWithData, m)
 		}
 	}

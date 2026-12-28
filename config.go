@@ -13,8 +13,6 @@ type APIConfig struct {
 	VTAPIKey      string
 	URLScanAPIKey string
 	OTXAPIKey     string
-	GoogleAPIKey  string
-	GoogleCX      string
 	GitHubToken   string
 	ChaosAPIKey   string
 	BraveAPIKey   string
@@ -35,12 +33,6 @@ urlscan_api_key=""
 # AlienVault OTX — URL list and passive DNS. Strongly recommended: the keyless
 # tier throttles both endpoints after a handful of queries.
 otx_api_key=""
-
-# Google Custom Search — file-type dorking (requires API key + Custom Search Engine ID)
-# Get API key: https://console.cloud.google.com/apis/credentials
-# Create CSE: https://programmablesearchengine.google.com/
-google_api_key=""
-google_cx=""
 
 # GitHub — code search for document URLs referenced in public repositories
 # Any personal access token with public repo scope works.
@@ -103,10 +95,6 @@ func loadAPIConfig(path string) (*APIConfig, error) {
 			config.URLScanAPIKey = value
 		case "otx_api_key":
 			config.OTXAPIKey = value
-		case "google_api_key":
-			config.GoogleAPIKey = value
-		case "google_cx":
-			config.GoogleCX = value
 		case "github_token":
 			config.GitHubToken = value
 		case "chaos_api_key":
