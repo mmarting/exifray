@@ -2,6 +2,7 @@ package sources
 
 import (
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,11 +19,22 @@ var (
 	downloadText = regexp.MustCompile(`(?i)[(\[]\s*(?:pdf|docx?|xlsx?|pptx?|od[tsp])\b|\b(?:pdf|docx?|xlsx?|pptx?|od[tsp])\b\s*[)\],|·:-]?\s*\(?\d+(?:[.,]\d+)?\s?[km]i?b\b|^\s*(?:download\s+)?(?:the\s+)?(?:pdf|docx?|xlsx?|pptx?)\s*$|\bdownload\b.*\b(?:pdf|docx?|xlsx?|pptx?)\s*$`)
 )
 
+var (
+	otherFile = regexp.MustCompile(`^\.[a-z][a-z0-9]{1,4}$`)
+	// servesFiles are the programs that hand out a file, whatever its type.
+	servesFiles = map[string]bool{".ashx": true, ".aspx": true, ".asp": true, ".axd": true, ".php": true, ".jsp": true, ".do": true,
+		".cfm": true, ".cgi": true, ".pl": true, ".dll": true, ".action": true, ".html": true, ".htm": true}
+)
+
 // looksLikeDownload reports whether a link leads to a file although its
 // address does not end in the name of one.
 func looksLikeDownload(link, text, mime string, attr bool) bool {
 	u, err := url.Parse(link)
 	if err != nil || strings.Trim(u.Path, "/") == "" {
+		return false
+	}
+	// "data.zip" already says that it is something else.
+	if ext := strings.ToLower(path.Ext(u.Path)); otherFile.MatchString(ext) && !servesFiles[ext] {
 		return false
 	}
 	return attr || strings.HasPrefix(mime, "application/") ||

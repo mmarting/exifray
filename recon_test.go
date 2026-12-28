@@ -942,7 +942,7 @@ func TestMimeToExt(t *testing.T) {
 func TestLinksWithoutExtension(t *testing.T) {
 	page := `<a href="/-/media/1a2b3c4d.ashx?rev=1">Results</a> <a href="/-/media/1a2b3c4d.ashx?rev=2">Results again</a>
 		<a href="/report/2025">Annual report <span>(PDF, 2.3 MB)</span></a>
-		<a href="/get/17" download>Price list</a> <a href="/view.aspx?DocumentID=9">Manual</a>
+		<a href="/get/17" download>Price list</a> <a href="/get/data.zip" download>Data</a> <a href="/notes.ipynb" download>Notebook</a> <a href="/view.aspx?DocumentID=9">Manual</a>
 		<a href="/products/pdf-editor">Our PDF editor</a> <a href="/downloads-policy">Policy</a> <a href="/about">About us`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
