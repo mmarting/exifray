@@ -21,6 +21,8 @@
 - The crawler spent part of its pages on pictures and styles.
 - The subdomains found by the sources were never visited, so `--expand-hosts` did nothing.
 - A file of the target could redirect to a server of another company and exifray followed it. It now stops there, unless `--follow-external` is given.
+- `--archive-only` connected to the site for the files that are not in the Wayback Machine. It now never connects to the target, and it works with lists of URLs too.
+- A proxy without `http://` or `socks5://` was silently replaced by a direct connection.
 
 ### Changed
 
@@ -29,6 +31,7 @@
 - The Google source is gone: Google closes that API on 1 January 2027.
 - A PDF saved again with nothing new but the date is no longer a notable finding, nor is a web address with `/home/` in it an internal path.
 - Paper sizes are no longer listed as printers, nor the libraries that write a file as people.
+- Tests run on every pull request.
 
 ## v1.2.0
 
