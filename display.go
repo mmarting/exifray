@@ -461,6 +461,10 @@ func printReachability(reachable, total, errCount int) {
 		dim.Fprintf(os.Stderr, ", %d offline", errCount)
 	}
 	fmt.Fprintf(os.Stderr, " (out of %d file URLs)\n", total)
+	printRefusals()
+}
+
+func printRefusals() {
 	if h := refusedHosts(); len(h) > 0 {
 		yellow.Fprintf(os.Stderr, "  ! %s: refuses automated requests, exifray stopped asking\n", strings.Join(h, ", "))
 	}

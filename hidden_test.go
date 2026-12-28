@@ -363,6 +363,19 @@ func TestStopsWhenTheSiteRefuses(t *testing.T) {
 	if got := strings.Join(refusedHosts(), " "); got != "shield.example.com strict.example.com" {
 		t.Errorf("refused hosts = %q", got)
 	}
+
+	// One gateway in front of every host: a few requests to each of them.
+	tr.domains = []string{"example.net"}
+	asked = 0
+	for i := 0; i < 60; i++ {
+		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://h%d.example.net/", i), nil)
+		if resp, err := tr.RoundTrip(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	if asked != maxDomainRefusals {
+		t.Errorf("the domain was asked %d times, want %d", asked, maxDomainRefusals)
+	}
 }
 
 func TestOnlyTitlesAreShownInClear(t *testing.T) {

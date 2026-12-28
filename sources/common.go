@@ -21,19 +21,12 @@ var userAgents = []string{
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
 }
 
-var uaCounter struct {
-	sync.Mutex
-	n int
-}
+// runUserAgent is chosen once. A visitor whose browser changes with every
+// request is what protections look for, and it helps nobody who reads the logs.
+var runUserAgent = userAgents[time.Now().UnixNano()%int64(len(userAgents))]
 
-// UserAgent returns the next User-Agent in the rotation.
-func UserAgent() string {
-	uaCounter.Lock()
-	defer uaCounter.Unlock()
-	ua := userAgents[uaCounter.n%len(userAgents)]
-	uaCounter.n++
-	return ua
-}
+// UserAgent returns the User-Agent of this run.
+func UserAgent() string { return runUserAgent }
 
 // hostGate serialises requests to hosts that rate-limit an entire API rather
 // than a single endpoint.

@@ -126,6 +126,10 @@ var (
 // this traffic. Going on would only bother it and return nothing.
 const maxRefusals = 10
 
+// maxDomainRefusals is the same for the whole domain, because its hosts are
+// often behind one gateway that blocks the visitor on all of them.
+const maxDomainRefusals = 25
+
 // refusals counts them for each host of the target.
 var refusals = struct {
 	sync.Mutex
@@ -144,15 +148,16 @@ func refusedHosts() []string {
 	return out
 }
 
-func hostRefuses(host string) bool {
+func hostRefuses(host, domain string) bool {
 	refusals.Lock()
 	defer refusals.Unlock()
-	return refusals.stopped[host]
+	return refusals.stopped[host] || refusals.stopped["*."+domain]
 }
 
-func countRefusal(host string, resp *http.Response) {
+func countRefusal(host, domain string, resp *http.Response) {
 	refusals.Lock()
 	defer refusals.Unlock()
+	all := "*." + domain
 	switch {
 	case strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge"):
 		refusals.stopped[host] = true
@@ -160,8 +165,12 @@ func countRefusal(host string, resp *http.Response) {
 		if refusals.inARow[host]++; refusals.inARow[host] >= maxRefusals {
 			refusals.stopped[host] = true
 		}
+		if refusals.inARow[all]++; refusals.inARow[all] >= maxDomainRefusals {
+			refusals.stopped[all] = true
+		}
 	default:
 		refusals.inARow[host] = 0
+		refusals.inARow[all] = 0
 	}
 }
 
@@ -172,13 +181,16 @@ type targetTransport struct {
 	exclude []string
 }
 
-func (t *targetTransport) owns(u *url.URL) bool {
+func (t *targetTransport) owns(u *url.URL) bool { return t.domainOf(u) != "" }
+
+// domainOf returns the domain of the target that a URL belongs to.
+func (t *targetTransport) domainOf(u *url.URL) string {
 	for _, d := range t.domains {
 		if sources.InScope(u.Hostname(), d) {
-			return true
+			return d
 		}
 	}
-	return false
+	return ""
 }
 
 func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -186,8 +198,9 @@ func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errExcluded
 	}
 	host := strings.ToLower(req.URL.Hostname())
-	own := t.owns(req.URL)
-	if own && hostRefuses(host) {
+	domain := t.domainOf(req.URL)
+	own := domain != ""
+	if own && hostRefuses(host, domain) {
 		return nil, errRefused
 	}
 	if len(t.headers) > 0 && own {
@@ -198,7 +211,7 @@ func (t *targetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := t.base.RoundTrip(req)
 	if err == nil && own {
-		countRefusal(host, resp)
+		countRefusal(host, domain, resp)
 	}
 	return resp, err
 }

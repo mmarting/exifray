@@ -614,6 +614,9 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 	}
 
 	if cfg.URLsOnly {
+		if !cfg.Quiet {
+			printRefusals()
+		}
 		for _, u := range filteredURLs {
 			fmt.Println(u)
 		}
@@ -1317,6 +1320,9 @@ func processURLs(ctx context.Context, cfg *Config, urls []string, f *Fetcher) in
 	}
 
 	if cfg.URLsOnly {
+		if !cfg.Quiet {
+			printRefusals()
+		}
 		for _, u := range filteredURLs {
 			fmt.Println(u)
 		}
