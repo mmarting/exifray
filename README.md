@@ -5,7 +5,7 @@
 
 exifray finds the documents that a domain has published and shows what they give away without meaning to.
 
-It looks for content that is in the file and not on the page, such as hidden sheets, deleted text or what is under a black box. It also reads the metadata: who wrote each document, with what program and from which internal path.
+It looks for content that is in the file but not visible when you open it, such as hidden sheets, deleted text or what is under a black box. It also reads the metadata: who wrote each document, with what program and from which internal path.
 
 ```
   www.example.com/reports/summary.xlsx

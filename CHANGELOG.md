@@ -4,7 +4,7 @@
 
 ### New
 
-- It finds the content that is in a document and not on the page: hidden sheets, rows and columns, the data behind pivot tables, values from linked workbooks, the workbook behind a chart, hidden slides, deleted text in tracked changes, hidden text, comments, cropped pictures, and text under black boxes in PDFs. Only what the reader cannot see anywhere else is reported.
+- It finds the content that is in a document but not visible when you open it: hidden sheets, rows and columns, the data behind pivot tables, values from linked workbooks, the workbook behind a chart, hidden slides, deleted text in tracked changes, hidden text, comments, cropped pictures, and text under black boxes in PDFs. Only what the reader cannot see anywhere else is reported.
 - The hidden values are masked in every output. `--show-hidden` shows them and `--no-hidden` skips these checks.
 - It points out the folders where a site keeps the files that visitors send through its forms, such as CVs. What those files say is left out of the results unless `--show-hidden` is given.
 - `--docs` looks only for documents.
