@@ -401,6 +401,26 @@ func RecordHost(host string) {
 	noteHost(host)
 }
 
+var linkedHosts sync.Map
+
+// recordLinkedHost keeps a host that a page of the target links to. Unlike a
+// name from a certificate log, it is in use and meant for the public.
+func recordLinkedHost(host string) {
+	host = strings.ToLower(host)
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		host = host[:i]
+	}
+	if _, known := linkedHosts.LoadOrStore(host, true); !known {
+		RecordHost(host)
+	}
+}
+
+// IsLinkedHost reports whether a page of the target links to this host.
+func IsLinkedHost(host string) bool {
+	_, ok := linkedHosts.Load(strings.ToLower(host))
+	return ok
+}
+
 // PeekHosts returns the accumulated host set without clearing it.
 func PeekHosts() []string {
 	hostState.Lock()

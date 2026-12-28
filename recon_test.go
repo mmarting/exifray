@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/mmarting/exifray/sources"
+	"net"
 	"net/http"
 	"net/http/httptest"
 )
@@ -1006,5 +1007,26 @@ func TestLinksInPageData(t *testing.T) {
 		if sources.IsStatic(u) != want {
 			t.Errorf("IsStatic(%s) = %v", u, !want)
 		}
+	}
+}
+
+func TestLinkedHostsGoFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<a href="https://investor.site.example.com/">Investors</a> <a href="https://other.org/">Other</a>`)
+	}))
+	defer srv.Close()
+	// The page is served from the test server under the name of the target.
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}}}
+	sources.SetExtensions([]string{".pdf"})
+	defer sources.SetExtensions(nil)
+	sources.ExtractFileLinks(context.Background(), client, "http://site.example.com/", "site.example.com")
+	if !sources.IsLinkedHost("investor.site.example.com") || sources.IsLinkedHost("other.org") {
+		t.Error("the linked subdomain should be kept, and only that one")
+	}
+	if hostInterest("investor.site.example.com") <= hostInterest("static-web.site.example.com") {
+		t.Error("the host that the site links to should go first")
 	}
 }

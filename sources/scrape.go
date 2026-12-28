@@ -243,6 +243,9 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 			if err != nil || !InScope(u.Host, domain) {
 				continue
 			}
+			if u.Host != base.Host {
+				recordLinkedHost(u.Host)
+			}
 			switch {
 			case HasTargetExtension(resolved):
 				assets = append(assets, resolved)
@@ -333,6 +336,9 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 					u, err := url.Parse(resolved)
 					if err != nil || !InScope(u.Host, domain) {
 						continue
+					}
+					if u.Host != base.Host {
+						recordLinkedHost(u.Host)
 					}
 					switch {
 					case HasTargetExtension(resolved):

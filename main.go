@@ -970,10 +970,14 @@ func expandDiscoveredHosts(ctx context.Context, cfg *Config, domain string, f *F
 // hostInterest ranks subdomains by how likely they are to serve documents.
 func hostInterest(host string) int {
 	score := 0
-	for _, kw := range []string{"doc", "file", "media", "download", "static", "assets", "cdn", "intranet", "portal", "press", "investor", "careers", "hr", "support", "help", "kb", "wiki"} {
+	for _, kw := range []string{"doc", "file", "media", "download", "static", "assets", "cdn", "intranet", "portal", "press", "investor", "careers", "support", "help", "kb", "wiki",
+		"publication", "report", "library", "resource", "legal", "sustainab", "supplier", "vendor", "procure"} {
 		if strings.Contains(host, kw) {
 			score += 2
 		}
+	}
+	if sources.IsLinkedHost(host) {
+		score += 3
 	}
 	for _, kw := range []string{"www", "web", "public"} {
 		if strings.Contains(host, kw) {
