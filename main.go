@@ -298,6 +298,7 @@ func main() {
 	}
 	cache.SetDiscoveryTTL(*cacheDiscTTL)
 	cache.SetHidden(cfg.Hidden, showHidden)
+	cache.SetExtensions(cfg.Extensions)
 	fetcher := newFetcher(cfg, client).withCache(cache)
 
 	totalFindings := 0
@@ -305,8 +306,18 @@ func main() {
 		totalFindings += processLocalDir(ctx, cfg, client, cfg.LocalDir)
 	} else if cfg.URLsFile != "" {
 		urls := readURLsFromFile(cfg.URLsFile)
-		// The hosts of the list are the target.
-		cfg.Domains = hostsOf(urls)
+		if len(cfg.Domains) > 0 {
+			// -d says what the target is, so the rest of the list is left out.
+			all := len(urls)
+			urls = inDomains(urls, cfg.Domains)
+			if left := all - len(urls); left > 0 && !cfg.Quiet {
+				yellow.Fprintf(os.Stderr, "  [warn] ")
+				fmt.Fprintf(os.Stderr, "%d URLs are not in %s and were left out\n", left, strings.Join(cfg.Domains, ", "))
+			}
+		} else {
+			// The hosts of the list are the target.
+			cfg.Domains = hostsOf(urls)
+		}
 		client = newHTTPClient(cfg)
 		fetcher = newFetcher(cfg, client).withCache(cache)
 		if len(urls) == 0 {
@@ -648,6 +659,13 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 
 	results := extractAll(ctx, cfg, filteredURLs, f, bar)
 	bar.Finish()
+	if cfg.Verbose {
+		for _, r := range results {
+			if r.Error != "" {
+				logVerbose("%s: %s", r.URL, r.Error)
+			}
+		}
+	}
 
 	reachable, archived := reachabilityCounts(results)
 	offline := len(filteredURLs) - reachable
@@ -1343,6 +1361,13 @@ func processURLs(ctx context.Context, cfg *Config, urls []string, f *Fetcher) in
 
 	results := extractAll(ctx, cfg, filteredURLs, f, bar)
 	bar.Finish()
+	if cfg.Verbose {
+		for _, r := range results {
+			if r.Error != "" {
+				logVerbose("%s: %s", r.URL, r.Error)
+			}
+		}
+	}
 
 	reachable, archived := reachabilityCounts(results)
 	offline := len(filteredURLs) - reachable

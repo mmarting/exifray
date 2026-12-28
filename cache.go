@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,8 +37,9 @@ type cacheEntry struct {
 
 // Cache stores extraction results between runs.
 type Cache struct {
-	dir string
-	ttl time.Duration
+	exts string // file types of this run
+	dir  string
+	ttl  time.Duration
 	// discoveryTTL is separate and always bounded: a file's metadata does not
 	// change, but the set of URLs a domain exposes does, so a discovery entry
 	// that never expired would quietly freeze the scan's view of the target.
@@ -78,6 +80,17 @@ func (c *Cache) SetDiscoveryTTL(hours int) {
 		return
 	}
 	c.discoveryTTL = time.Duration(hours) * time.Hour
+}
+
+// SetExtensions records the file types of this run. The sources only return
+// those, so a list made for PDFs does not answer a search for spreadsheets.
+func (c *Cache) SetExtensions(exts []string) {
+	if c == nil {
+		return
+	}
+	sorted := append([]string(nil), exts...)
+	sort.Strings(sorted)
+	c.exts = strings.Join(sorted, ",")
 }
 
 // SetHidden says whether this run looks for hidden content. A run that shows
@@ -221,7 +234,7 @@ type discoveryEntry struct {
 }
 
 func (c *Cache) discoveryPath(domain, source string) string {
-	sum := sha256.Sum256([]byte("discovery\x00" + strings.ToLower(domain) + "\x00" + source))
+	sum := sha256.Sum256([]byte("discovery\x00" + strings.ToLower(domain) + "\x00" + source + "\x00" + c.exts))
 	h := hex.EncodeToString(sum[:])
 	return filepath.Join(c.dir, "discovery", h[:2], h+".json")
 }

@@ -103,6 +103,18 @@ func dropExcluded(urls, patterns []string) []string {
 	return out
 }
 
+// inDomains keeps the URLs that belong to the domains.
+func inDomains(urls, domains []string) []string {
+	t := &targetTransport{domains: domains}
+	var out []string
+	for _, u := range urls {
+		if p, err := url.Parse(u); err == nil && t.owns(p) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 // hostsOf returns the hosts of a list of URLs.
 func hostsOf(urls []string) []string {
 	seen := map[string]bool{}
@@ -118,7 +130,7 @@ func hostsOf(urls []string) []string {
 
 var (
 	errExcluded     = errors.New("excluded by --exclude")
-	errLeavesTarget = errors.New("redirects out of the target domain")
+	errLeavesTarget = errors.New("redirects out of the target domain (allow it with --follow-external, or name the domain with -d)")
 	errRefused      = errors.New("the site refuses automated requests")
 )
 

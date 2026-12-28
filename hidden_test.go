@@ -424,3 +424,10 @@ func TestCrawlBudgetFollowsRateLimit(t *testing.T) {
 		t.Errorf("with a limit = %v", got)
 	}
 }
+
+func TestListKeepsToTheDomain(t *testing.T) {
+	got := inDomains([]string{"https://search.example.com/get?id=1", "https://example.org/a.xlsx", "https://example.com/b.pdf"}, []string{"example.com"})
+	if strings.Join(got, " ") != "https://search.example.com/get?id=1 https://example.com/b.pdf" {
+		t.Errorf("kept %q", got)
+	}
+}
