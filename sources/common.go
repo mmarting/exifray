@@ -48,10 +48,10 @@ var hostGate = struct {
 
 // sharedHostDelay is the minimum gap between requests to one rate-limited API.
 var sharedHostDelay = map[string]time.Duration{
-	// The archive is queried by wayback (twice — once by extension, once by
+	// The archive is queried by wayback (twice, once by extension, once by
 	// recorded type), by robots.txt history, and once per dead file by the
 	// fallback. Once discovery runs concurrently those overlap, and the
-	// archive answers 429: on one site the wayback sweep returned 31
+	// archive answers 429: on one domain the wayback sweep returned 31
 	// URLs when run alone and 3 as part of a full scan.
 	"web.archive.org":       700 * time.Millisecond,
 	"otx.alienvault.com":    2500 * time.Millisecond,
@@ -184,7 +184,7 @@ func HasTargetExtension(rawURL string) bool {
 
 // Capture is what the archive recorded about one URL. The CDX API returns all
 // of this in the same response that yields the URL itself, so it costs nothing
-// extra — and it answers, before a single byte is fetched, the questions the
+// extra, and it answers, before a single byte is fetched, the questions the
 // scan would otherwise spend a request each to ask: did this URL serve
 // anything, what was it really, how big, and is it the same bytes as some
 // other URL already queued.
@@ -212,8 +212,8 @@ func SetPreferLatestCapture(latest bool) { preferLatestCapture = latest }
 // RecordCapture stores what the archive knows about a URL.
 //
 // The earliest capture wins by default. A document that has been through a
-// sanitisation pass — author stripped, an old version replaced, a paragraph
-// removed — is least sanitised the first time the archive saw it, so the
+// sanitisation pass, author stripped, an old version replaced, a paragraph
+// removed, is least sanitised the first time the archive saw it, so the
 // oldest copy is usually the one worth fetching.
 func RecordCapture(rawURL string, c Capture) {
 	if rawURL == "" || c.Timestamp == "" {
@@ -374,7 +374,7 @@ var hostState struct {
 // interpolated into "https://%s/" and handed to url.Parse. Go splits the
 // fragment and query off before it reads the authority, so a string like
 // "evil.example?x=.target.com" parses to host "evil.example" while still
-// ending in the target domain — and "target.com:9@evil.example" parses to
+// ending in the target domain, and "target.com:9@evil.example" parses to
 // userinfo "target.com:9" with host "evil.example". Either one satisfies a
 // naive suffix test and sends the crawl somewhere it was never scoped for.
 var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -394,7 +394,7 @@ func RecordHost(host string) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	host = strings.TrimPrefix(host, "*.")
 	host = strings.TrimSuffix(host, ".")
-	// These names come from third-party datasets — CT logs and passive DNS
+	// These names come from third-party datasets, CT logs and passive DNS
 	// carry whatever was published, not necessarily a hostname.
 	if !validHostname(host) {
 		return

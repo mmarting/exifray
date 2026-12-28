@@ -132,7 +132,7 @@ func TestJSONOutputKeepsExistingKeys(t *testing.T) {
 func TestUntrustedValuesAreNeutralisedInArtifacts(t *testing.T) {
 	// Every value below arrived in a document downloaded from an untrusted
 	// host, so the artifact files must not let one change the shape of the
-	// output — a spreadsheet formula, a forged table cell, or a smuggled tag.
+	// output, a spreadsheet formula, a forged table cell, or a smuggled tag.
 	dir := t.TempDir()
 	cfg := &Config{OutputDir: dir, Quiet: true}
 
@@ -168,7 +168,7 @@ func TestUntrustedValuesAreNeutralisedInArtifacts(t *testing.T) {
 	}
 	for _, row := range rows[1:] {
 		if len(row) != 4 {
-			t.Errorf("row has %d fields, want 4 — a value broke the field boundary: %v", len(row), row)
+			t.Errorf("row has %d fields, want 4, a value broke the field boundary: %v", len(row), row)
 		}
 		for _, cell := range row {
 			if cell == "" {

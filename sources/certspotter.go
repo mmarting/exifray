@@ -14,8 +14,8 @@ func init() { Register(&CertSpotter{}) }
 // CertSpotter reads certificate transparency logs via SSLMate's free endpoint.
 //
 // It exists because crt.sh is unreliable. Across an entire day of testing,
-// crt.sh answered 502 to every request — including a direct curl to its own
-// front page — while certspotter answered every time. Certificate transparency
+// crt.sh answered 502 to every request, including a direct curl to its own
+// front page, while certspotter answered every time. Certificate transparency
 // is too useful a source of hostnames to depend on one provider that is down
 // more often than it is up, so both are registered and either can carry the
 // scan.

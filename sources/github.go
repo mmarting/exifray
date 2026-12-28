@@ -15,7 +15,7 @@ func init() { Register(&GitHubCode{}) }
 
 // GitHubCode finds document URLs referenced in public source code.
 //
-// Internal document links leak into repositories constantly — in READMEs,
+// Internal document links leak into repositories constantly, in READMEs,
 // deployment scripts, test fixtures, issue templates and CI configuration.
 // Those references frequently point at hosts and paths no crawler will reach
 // from the public site, which makes this a genuinely different view of the
@@ -31,7 +31,7 @@ var githubURLPattern = regexp.MustCompile(`https?://[a-zA-Z0-9._~:/?#\[\]@!$&'()
 func (g *GitHubCode) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	token := GetAPIKey("github_token")
 	if token == "" {
-		return nil, &ErrNeedsConfig{Hint: "requires a GitHub token — see ~/.exifray.conf"}
+		return nil, &ErrNeedsConfig{Hint: "requires a GitHub token, see ~/.exifray.conf"}
 	}
 
 	seen := make(map[string]bool)

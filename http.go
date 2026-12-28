@@ -97,8 +97,8 @@ func newHTTPClient(cfg *Config) *http.Client {
 		if err == nil {
 			if strings.HasPrefix(strings.ToLower(proxyURL.Scheme), "socks5") {
 				// A SOCKS5 proxy only carries TCP, so the TLS handshake still
-				// happens here. Dialling through it directly — rather than
-				// handing it to Transport.Proxy — keeps the uTLS Chrome
+				// happens here. Dialling through it directly, rather than
+				// handing it to Transport.Proxy, keeps the uTLS Chrome
 				// fingerprint and HTTP/2, both of which are otherwise lost
 				// the moment a proxy is configured.
 				if socksDialer, derr := proxy.FromURL(proxyURL, dialer); derr == nil {
@@ -142,7 +142,7 @@ func newHTTPClient(cfg *Config) *http.Client {
 	target := &targetTransport{base: transport, domains: cfg.Domains, headers: cfg.Headers, exclude: cfg.Exclude}
 	client := &http.Client{
 		Transport: target,
-		// No global Timeout here — each request uses context.WithTimeout instead.
+		// No global Timeout here, each request uses context.WithTimeout instead.
 		// A global Timeout kills the entire request (including body read), which
 		// causes failures on sources returning large responses (Wayback, crt.sh).
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {

@@ -21,7 +21,7 @@ func (v *VirusTotal) Label() string { return "VirusTotal" }
 func (v *VirusTotal) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	apiKey := GetAPIKey("vt_api_key")
 	if apiKey == "" {
-		return nil, &ErrNeedsConfig{Hint: "requires API key — see ~/.exifray.conf"}
+		return nil, &ErrNeedsConfig{Hint: "requires API key, see ~/.exifray.conf"}
 	}
 
 	var allURLs []string

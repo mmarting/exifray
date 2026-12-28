@@ -77,7 +77,7 @@ func isProviderThrottle(errStr string) bool {
 // within a scan.
 //
 // 502 and 522 were being retried three times with backoff. crt.sh has answered
-// 502 to every request — including its own front page — for as long as this
+// 502 to every request, including its own front page, for as long as this
 // has been tested, so each scan spent six seconds and printed an alarming red
 // error to learn something that was already known. A gateway error means the
 // service is down, not that we asked too fast.
@@ -307,7 +307,7 @@ func dispatchExtractor(ext string, data []byte, result *MetadataResult) {
 		extractEXIF(data, result)
 	}
 
-	// Try XMP on any file type — XMP can be embedded in many formats
+	// Try XMP on any file type, XMP can be embedded in many formats
 	extractXMP(data, result)
 
 	// IPTC and the manufacturer block sit outside the tags the EXIF decoder
@@ -619,7 +619,7 @@ func decodeBytes(raw []byte) string {
 	if utf8.Valid(clean) {
 		return string(clean)
 	}
-	// Not valid UTF-8, so it is a single-byte encoding — PDFDocEncoding and
+	// Not valid UTF-8, so it is a single-byte encoding, PDFDocEncoding and
 	// Latin-1 agree on the printable range that matters here (© ± é and so
 	// on). Widening each byte to the matching rune keeps those characters
 	// instead of letting cleanString drop them as invalid UTF-8.
@@ -742,7 +742,7 @@ func extractOOXMLCore(f *zip.File, result *MetadataResult) {
 	}
 
 	if err := xml.Unmarshal(data, &core); err != nil {
-		// Try a more lenient approach — look for tags manually
+		// Try a more lenient approach, look for tags manually
 		content := string(data)
 		setIfFound(result, "Creator", xmlExtract(content, "dc:creator"))
 		setIfFound(result, "LastModifiedBy", xmlExtract(content, "cp:lastModifiedBy"))
@@ -1025,7 +1025,7 @@ func extractXMP(data []byte, result *MetadataResult) {
 		return
 	}
 
-	// Extract XMP fields — only set if not already present from other extractors
+	// Extract XMP fields, only set if not already present from other extractors
 	xmpFields := []struct {
 		tag   string
 		field string

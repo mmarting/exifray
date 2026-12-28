@@ -411,9 +411,9 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 	var sourceResults []SourceResult
 	var partialSources []string
 
-	// Sources run concurrently. They were serialised, which on one site meant
+	// Sources run concurrently. They were serialised, which on one domain meant
 	// 223 seconds of the 670-second scan spent waiting on nineteen endpoints
-	// one at a time — most of that idle, since the slow ones are slow because
+	// one at a time, most of that idle, since the slow ones are slow because
 	// they are remote rather than because they are busy. Per-host pacing still
 	// applies, so a shared API is not hit any harder than before.
 	type discovery struct {
@@ -485,7 +485,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 			if !cfg.Quiet && !cfg.JSON {
 				if sources.IsOptIn(src.Name()) {
 					printSourceSkip(i+1, len(allSources), src.Label(),
-						"opt-in — enable with -s "+src.Name())
+						"opt-in, enable with -s "+src.Name())
 				} else {
 					printSourceResult(i+1, len(allSources), src.Label(), 0, 0, true)
 				}
@@ -608,7 +608,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 	}
 	if len(partialSources) > 0 && !cfg.Quiet {
 		yellow.Fprintf(os.Stderr, "  [warn] ")
-		fmt.Fprintf(os.Stderr, "discovery was truncated for: %s — the real total is higher\n",
+		fmt.Fprintf(os.Stderr, "discovery was truncated for: %s, the real total is higher\n",
 			strings.Join(partialSources, ", "))
 	}
 
@@ -749,7 +749,7 @@ func clearStatusLine() {
 func discoverWithRetry(ctx context.Context, cfg *Config, src sources.Source, domain string, client *http.Client) ([]string, error) {
 	var urls []string
 	var err error
-	// Discovery sources get 3x timeout — APIs like crt.sh and Wayback
+	// Discovery sources get 3x timeout, APIs like crt.sh and Wayback
 	// return large responses that need more time than file downloads.
 	discoverTimeout := cfg.Timeout * 3
 	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
@@ -951,7 +951,7 @@ func disallowedFindings(domain string) []Finding {
 // visible in what was fetched.
 //
 // A modern framework that resizes images on demand re-encodes them, and the
-// metadata does not survive. Measured on one site: 32 files fetched, 31
+// metadata does not survive. Measured on one domain: 32 files fetched, 31
 // of them images served through /_next/image, and every one of those stripped
 // clean. That is worth saying, because it means no amount of better discovery
 // will help and the effort belongs on documents.
@@ -973,7 +973,7 @@ func opacityHint(results []MetadataResult) string {
 		}
 	}
 	if resized*2 >= images && resized > 3 {
-		return "images are served through a resizing endpoint, which re-encodes and strips them — target documents instead"
+		return "images are served through a resizing endpoint, which re-encodes and strips them, target documents instead"
 	}
 	return ""
 }

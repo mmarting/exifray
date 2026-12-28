@@ -20,28 +20,28 @@ type APIConfig struct {
 
 var apiKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-:]+$`)
 
-const defaultConfigTemplate = `# Exifray config file — API keys for optional sources
+const defaultConfigTemplate = `# Exifray config file, API keys for optional sources
 # Free sources (wayback, commoncrawl, otx, urlscan, scrape, sitemap,
 # hackertarget, crtsh, certspotter, rapiddns) work without any keys.
 
-# VirusTotal — URL discovery via domain endpoint (free: 500 lookups/day)
+# VirusTotal, URL discovery via domain endpoint (free: 500 lookups/day)
 vt_api_key=""
 
-# URLScan.io — search API (optional, raises rate limits)
+# URLScan.io, search API (optional, raises rate limits)
 urlscan_api_key=""
 
-# AlienVault OTX — URL list and passive DNS. Strongly recommended: the keyless
+# AlienVault OTX, URL list and passive DNS. Strongly recommended: the keyless
 # tier throttles both endpoints after a handful of queries.
 otx_api_key=""
 
-# GitHub — code search for document URLs referenced in public repositories
+# GitHub, code search for document URLs referenced in public repositories
 # Any personal access token with public repo scope works.
 github_token=""
 
-# Chaos (ProjectDiscovery) — subdomain dataset
+# Chaos (ProjectDiscovery), subdomain dataset
 chaos_api_key=""
 
-# Brave Search — file-type dorking against an independent index (free tier)
+# Brave Search, file-type dorking against an independent index (free tier)
 # DuckDuckGo covers the same ground without a key; Brave adds coverage.
 brave_api_key=""
 `

@@ -102,7 +102,7 @@ func writeHTMLReport(path, domain string, findings []Finding, intel *Intel) erro
 
 	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">`)
 	b.WriteString(`<meta name="viewport" content="width=device-width,initial-scale=1">`)
-	fmt.Fprintf(&b, `<title>Metadata exposure — %s</title>`, html.EscapeString(domain))
+	fmt.Fprintf(&b, `<title>Metadata exposure: %s</title>`, html.EscapeString(domain))
 	b.WriteString(`<style>
 :root{--bg:#f5f7f8;--card:#fff;--ink:#111a1d;--ink2:#41545b;--rule:#d2dbde;--accent:#0b6e78;--crit:#a32218;--warn:#8a5a00}
 @media(prefers-color-scheme:dark){:root{--bg:#0d1416;--card:#141d20;--ink:#e2eaec;--ink2:#a8bbc1;--rule:#26343a;--accent:#49bcc6;--crit:#f08c82;--warn:#e0ae58}}
@@ -195,7 +195,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--rule);color:v
 
 		if intel.EmailPattern != nil {
 			b.WriteString(`<h2>Address format</h2>`)
-			fmt.Fprintf(&b, `<p>Inferred format <code>%s</code> <span class="pill %s">%s confidence</span> — matched %d of %d observed addresses.</p>`,
+			fmt.Fprintf(&b, `<p>Inferred format <code>%s</code> <span class="pill %s">%s confidence</span>, matched %d of %d observed addresses.</p>`,
 				html.EscapeString(intel.EmailPattern.Pattern),
 				html.EscapeString(intel.EmailPattern.Confidence),
 				html.EscapeString(intel.EmailPattern.Confidence),

@@ -746,7 +746,7 @@ func extractPDF(data []byte, result *MetadataResult) {
 		}
 	}
 
-	// Legacy heuristic as a safety net only — never overwriting a value the
+	// Legacy heuristic as a safety net only, never overwriting a value the
 	// structured parse produced.
 	if found == 0 {
 		content := string(data)
@@ -889,8 +889,8 @@ var pdfDocEncoding = map[byte]rune{
 // decodePDFText decodes a PDF text string: UTF-16 when a BOM is present, and
 // PDFDocEncoding otherwise.
 //
-// Producers do violate this — Mac applications have historically written
-// MacRoman — so an accented character can still come out as the wrong letter.
+// Producers do violate this, Mac applications have historically written
+// MacRoman, so an accented character can still come out as the wrong letter.
 // What it will not do is emit a control byte.
 func decodePDFText(raw []byte) string {
 	if len(raw) >= 2 && ((raw[0] == 0xFE && raw[1] == 0xFF) || (raw[0] == 0xFF && raw[1] == 0xFE)) {
@@ -955,7 +955,7 @@ const maxRevisionsExamined = 4
 // A PDF saved incrementally is appended to rather than rewritten: each save
 // ends with its own %%EOF, and everything before that marker is a valid,
 // self-contained document. Truncating at an earlier %%EOF therefore reproduces
-// the file as it was before the most recent edit — which is how a redaction
+// the file as it was before the most recent edit, which is how a redaction
 // applied by drawing a box and saving, rather than by removing the content,
 // gets undone.
 func revisionPrefixes(data []byte) [][]byte {

@@ -156,7 +156,7 @@ func TestJPEGSize(t *testing.T) {
 
 func TestThumbnailCropMismatchDetected(t *testing.T) {
 	// A 4:3 thumbnail against a 16:9 image means the published frame was
-	// changed after the thumbnail was made — the thumbnail may still show
+	// changed after the thumbnail was made, the thumbnail may still show
 	// what the crop removed.
 	res := &MetadataResult{Fields: map[string]string{}}
 	recordThumbnail(jpegWithSize(160, 120), 1920, 1080, res)
@@ -260,7 +260,7 @@ func TestLinearizedPDFIsNotCountedAsARevision(t *testing.T) {
 		t.Errorf("IncrementalUpdates = %q on a linearized single-save file, want none", got)
 	}
 	if got := fields["PriorRevisionMetadata"]; got != "" {
-		t.Errorf("PriorRevisionMetadata = %q, want none — the extra marker is the linearized header", got)
+		t.Errorf("PriorRevisionMetadata = %q, want none, the extra marker is the linearized header", got)
 	}
 }
 
@@ -306,7 +306,7 @@ func TestBareRevisionCountIsInfoLevel(t *testing.T) {
 }
 
 func TestPhotoCreditsAreNotStaff(t *testing.T) {
-	// Every one of these came off a real site whose images are
+	// Every one of these is of a kind seen on a real site, whose images are
 	// client and press photography. None of them names anyone who works there,
 	// and all of them were landing in the Users list.
 	cases := []struct {
@@ -315,7 +315,7 @@ func TestPhotoCreditsAreNotStaff(t *testing.T) {
 		why          string
 	}{
 		{"Copyright", "Info", false, "boilerplate, not a name"},
-		{"Copyright", "©Photo Sample Person Studio up Taken", false, "a studio credit"},
+		{"Copyright", "©Photo Some Person Studio up Taken", false, "a studio credit"},
 		{"Copyright", "Sample Person Photogrphy Ltd", false, "a photography company"},
 		{"Copyright", "Example Party", false, "an organisation"},
 		{"Creator", "Example Party", false, "an organisation"},
@@ -363,7 +363,7 @@ func TestAuthorFieldOutranksCopyright(t *testing.T) {
 		t.Fatalf("expected one finding each, got %d and %d", len(a), len(c))
 	}
 	if a[0].Confidence != "high" || c[0].Confidence != "low" {
-		t.Errorf("Author confidence %q, Copyright confidence %q — the authoring field must rank higher",
+		t.Errorf("Author confidence %q, Copyright confidence %q, the authoring field must rank higher",
 			a[0].Confidence, c[0].Confidence)
 	}
 }
@@ -390,7 +390,7 @@ func TestEmailIsNotAttributedByCoOccurrence(t *testing.T) {
 	// co-occurrence guesses were wrong, including pairings that would have
 	// aimed a targeted mail at the wrong employee.
 	findings := []Finding{
-		{Category: CategoryUser, File: "pr.pdf", Details: map[string]string{"Value": "Peter Nobody"}},
+		{Category: CategoryUser, File: "pr.pdf", Details: map[string]string{"Value": "Jorge Supuesto"}},
 		{Category: CategoryEmail, File: "pr.pdf", Details: map[string]string{"Value": "laura.sample@firm.example"}},
 		{Category: CategoryUser, File: "b.pdf", Details: map[string]string{"Value": "Ana Ruiz"}},
 		{Category: CategoryEmail, File: "b.pdf", Details: map[string]string{"Value": "ana.ruiz@corp.com"}},
@@ -402,10 +402,10 @@ func TestEmailIsNotAttributedByCoOccurrence(t *testing.T) {
 		byName[id.Name] = id
 	}
 
-	if em := byName["Peter Nobody"].Emails; len(em) != 0 {
-		t.Errorf("Peter Nobody was given %v; the address names someone else", em)
+	if em := byName["Jorge Supuesto"].Emails; len(em) != 0 {
+		t.Errorf("Jorge Supuesto was given %v; the address names someone else", em)
 	}
-	if sw := byName["Peter Nobody"].SeenWith; len(sw) != 1 {
+	if sw := byName["Jorge Supuesto"].SeenWith; len(sw) != 1 {
 		t.Errorf("SeenWith = %v, want the co-occurring address kept but not claimed", sw)
 	}
 	// A matching address must still attach.
@@ -437,11 +437,11 @@ func TestEmailPatternInferredFromShapeAlone(t *testing.T) {
 	// nothing and the format would be missed entirely.
 	emails := []string{
 		"laura.sample@firm.example", "marta.madeup@firm.example",
-		"nora.fictional@firm.example", "karen.invented@firm.example",
-		"peter.imagined@firm.example", "rita.example@firm.example",
+		"karen.invented@firm.example", "nora.fictional@firm.example",
+		"peter.nobody@firm.example", "rita.example@firm.example",
 		"lisbon@firm.example", "hello@firm.example", "deskteam@firm.example",
 	}
-	got := inferEmailPattern("firm.example", emails, []Identity{{Name: "Peter Nobody"}})
+	got := inferEmailPattern("firm.example", emails, []Identity{{Name: "Jorge Supuesto"}})
 	if got == nil {
 		t.Fatal("no pattern inferred from six first.last addresses")
 	}
@@ -544,7 +544,7 @@ func TestSharedOriginLinksFilesFromOneSource(t *testing.T) {
 	got := linkBySharedOrigin(results)
 
 	if len(got) != 1 {
-		t.Fatalf("got %d groups, want 1 — a lone identifier says nothing: %+v", len(got), got)
+		t.Fatalf("got %d groups, want 1, a lone identifier says nothing: %+v", len(got), got)
 	}
 	if got[0].ID != "SHARED01" {
 		t.Errorf("group ID = %q, want the prefix stripped", got[0].ID)
@@ -617,7 +617,7 @@ func TestAssetKeyStripsRenditions(t *testing.T) {
 }
 
 func TestTimezoneOffsetsAreRealOffsets(t *testing.T) {
-	// A run against one site reported "Z00:00" as a timezone. The offset
+	// A run reported "Z00:00" as a timezone. The offset
 	// group also matches the digits after the Z, so testing for a bare "Z"
 	// left "Z00" and appending minutes produced something that does not exist.
 	cases := map[string]string{
@@ -820,7 +820,7 @@ func TestSharedTemplateIgnoresWordDefault(t *testing.T) {
 	}
 	got := linkByTemplate(results)
 	if len(got) != 1 {
-		t.Fatalf("got %d groups, want 1 — Normal.dotm is Word's default and says nothing: %+v", len(got), got)
+		t.Fatalf("got %d groups, want 1, Normal.dotm is Word's default and says nothing: %+v", len(got), got)
 	}
 	if !strings.Contains(got[0].Template, "Legal") {
 		t.Errorf("template = %q", got[0].Template)

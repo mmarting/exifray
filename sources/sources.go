@@ -37,7 +37,7 @@ var needsAPI = map[string]bool{
 // with -s. Membership here is about blast radius, not cost.
 //
 // Bucket probing guesses object-storage names derived from the target and
-// queries AWS, GCS and Azure directly — roughly 360 requests per scan, most of
+// queries AWS, GCS and Azure directly, roughly 360 requests per scan, most of
 // them for buckets that belong to somebody else. On an engagement with a
 // written scope that is traffic outside it, so it has to be an explicit
 // choice rather than something an upgrade turns on.
@@ -74,7 +74,7 @@ func GetAPIKey(name string) string {
 }
 
 // ErrPartial reports that a source returned some results but stopped before
-// it was finished — throttled, timed out, or cut off mid-pagination.
+// it was finished, throttled, timed out, or cut off mid-pagination.
 //
 // This matters more than it looks. The bug this branch set out to fix was
 // Wayback silently yielding zero URLs on a large domain; returning 4,600 of

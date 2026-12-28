@@ -11,7 +11,7 @@ import (
 )
 
 // The correlation pass. Individual metadata fields are only raw material; the
-// value to an operator is in what they say collectively — who the people are,
+// value to an operator is in what they say collectively, who the people are,
 // how the organisation formats an address, what software estate is in use,
 // when the staff are at their desks, and where the photographs were taken.
 
@@ -47,7 +47,7 @@ type HygieneProfile struct {
 	Named       int    `json:"named"`
 	StrippedPct int    `json:"stripped_pct"`
 	Assessment  string `json:"assessment"`
-	// Leaks are the files that carry a name when most do not — the ones that
+	// Leaks are the files that carry a name when most do not, the ones that
 	// slipped past whatever process cleans the rest.
 	Leaks []string `json:"leaks,omitempty"`
 }
@@ -67,7 +67,7 @@ type Identity struct {
 	// Emails are addresses the address itself ties to this person.
 	Emails []string `json:"emails,omitempty"`
 	// SeenWith are addresses that merely appeared in the same documents. They
-	// are kept separate because co-occurrence is not attribution — a press
+	// are kept separate because co-occurrence is not attribution, a press
 	// release names its author in the metadata and a different person in the
 	// contact footer.
 	SeenWith []string `json:"seen_with,omitempty"`
@@ -549,22 +549,22 @@ var eolProducts = []struct {
 	match string
 	note  string
 }{
-	{"microsoft office word 2007", "Office 2007 — end of support Oct 2017"},
-	{"microsoft word 2010", "Office 2010 — end of support Oct 2020"},
-	{"microsoft word 2013", "Office 2013 — end of support Apr 2023"},
-	{"microsoft office powerpoint 2007", "Office 2007 — end of support Oct 2017"},
-	{"microsoft excel 2007", "Office 2007 — end of support Oct 2017"},
-	{"microsoft excel 2010", "Office 2010 — end of support Oct 2020"},
-	{"acrobat distiller 5", "Distiller 5 — released 2001"},
-	{"acrobat distiller 6", "Distiller 6 — released 2003"},
-	{"acrobat distiller 7", "Distiller 7 — released 2005"},
-	{"acrobat distiller 8", "Distiller 8 — released 2006"},
-	{"acrobat distiller 9", "Distiller 9 — released 2008"},
-	{"pdfcreator 1.", "PDFCreator 1.x — released 2011 or earlier"},
-	{"openoffice.org", "OpenOffice.org — superseded by LibreOffice in 2011"},
-	{"windows xp", "Windows XP — end of support Apr 2014"},
-	{"windows 7", "Windows 7 — end of support Jan 2020"},
-	{"mac os x 10.", "macOS 10.x — out of support"},
+	{"microsoft office word 2007", "Office 2007, end of support Oct 2017"},
+	{"microsoft word 2010", "Office 2010, end of support Oct 2020"},
+	{"microsoft word 2013", "Office 2013, end of support Apr 2023"},
+	{"microsoft office powerpoint 2007", "Office 2007, end of support Oct 2017"},
+	{"microsoft excel 2007", "Office 2007, end of support Oct 2017"},
+	{"microsoft excel 2010", "Office 2010, end of support Oct 2020"},
+	{"acrobat distiller 5", "Distiller 5, released 2001"},
+	{"acrobat distiller 6", "Distiller 6, released 2003"},
+	{"acrobat distiller 7", "Distiller 7, released 2005"},
+	{"acrobat distiller 8", "Distiller 8, released 2006"},
+	{"acrobat distiller 9", "Distiller 9, released 2008"},
+	{"pdfcreator 1.", "PDFCreator 1.x, released 2011 or earlier"},
+	{"openoffice.org", "OpenOffice.org, superseded by LibreOffice in 2011"},
+	{"windows xp", "Windows XP, end of support Apr 2014"},
+	{"windows 7", "Windows 7, end of support Jan 2020"},
+	{"mac os x 10.", "macOS 10.x, out of support"},
 }
 
 // softwareInventory aggregates the software column into a picture of the
@@ -615,7 +615,7 @@ func softwareInventory(findings []Finding) []SoftwareEntry {
 var dateFields = []string{"CreationDate", "ModDate", "Created", "Modified", "Date", "DateTime", "DateTimeOriginal", "MetadataDate", "SourceModified"}
 
 // activityProfile histograms authoring times. The hour distribution describes
-// the working day and the UTC offsets describe where the desks are — both from
+// the working day and the UTC offsets describe where the desks are, both from
 // timestamps the extractor was already collecting and then discarding.
 func activityProfile(results []MetadataResult) *ActivityProfile {
 	prof := &ActivityProfile{
@@ -681,7 +681,7 @@ func parseMetadataDate(val string) (hour int, tz, date string, ok bool) {
 		}
 		// A PDF date ending in Z is UTC. The offset group also matches the
 		// two digits that can follow it, so testing for a bare "Z" left
-		// "Z00" in hand and appending the minutes produced "Z00:00" — a
+		// "Z00" in hand and appending the minutes produced "Z00:00", a
 		// timezone that does not exist, reported to the operator as if it did.
 		offset := m[7]
 		switch {
@@ -941,7 +941,7 @@ var originFields = []string{"XMPOriginalDocumentID", "XMPDocumentID", "XMPDerive
 //
 // A DocumentID survives editing, re-export and format changes. Two files on
 // unrelated pages that carry the same one were made from a single source
-// document — which links the pages, the teams that published them, and often
+// document, which links the pages, the teams that published them, and often
 // points at a working file nobody intended to release. Filenames and author
 // fields do not show that.
 func linkBySharedOrigin(results []MetadataResult) []OriginGroup {
@@ -1066,7 +1066,7 @@ const staleAfterYears = 3
 //
 // A name on its own does not say whether the person is still there. Somebody
 // who last authored anything in 2016 has almost certainly moved on, and
-// somebody active last month has not — which decides who is worth approaching
+// somebody active last month has not, which decides who is worth approaching
 // and who is a dead end. The timestamps were already being extracted and then
 // used only for an aggregate working-hours histogram.
 func applyActivityWindows(identities []Identity, findings []Finding, dates map[string][]string) {
@@ -1200,7 +1200,7 @@ var documentExtensions = map[string]bool{
 //
 // This cuts both ways and both are worth knowing. An organisation that never
 // strips anything is simply open. One that strips consistently is telling you
-// about its maturity — and the handful of files that still carry a name are
+// about its maturity, and the handful of files that still carry a name are
 // the ones that escaped the process, which makes them more interesting than
 // they would be somewhere careless, not less.
 func assessHygiene(results []MetadataResult) *HygieneProfile {

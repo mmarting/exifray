@@ -186,7 +186,7 @@ func buildKML(domain string, clusters []GPSCluster) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<kml xmlns="http://www.opengis.net/kml/2.2"><Document>` + "\n")
-	fmt.Fprintf(&b, "<name>exifray — %s</name>\n", xmlEscape(domain))
+	fmt.Fprintf(&b, "<name>exifray: %s</name>\n", xmlEscape(domain))
 	for i, c := range clusters {
 		fmt.Fprintf(&b, "<Placemark><name>Site %d (%d photo(s))</name>", i+1, c.Count)
 		fmt.Fprintf(&b, "<Point><coordinates>%.6f,%.6f,0</coordinates></Point></Placemark>\n", c.Longitude, c.Latitude)
@@ -258,7 +258,7 @@ func buildMarkdownReport(domain string, findings []Finding, intel *Intel) string
 
 	if intel.Hygiene != nil {
 		b.WriteString("## Metadata hygiene\n\n")
-		fmt.Fprintf(&b, "%d%% of %d documents carry no author — %s\n\n",
+		fmt.Fprintf(&b, "%d%% of %d documents carry no author, %s\n\n",
 			intel.Hygiene.StrippedPct, intel.Hygiene.Documents, intel.Hygiene.Assessment)
 		for _, f := range intel.Hygiene.Leaks {
 			fmt.Fprintf(&b, "- `%s`\n", mdSafe(f))
@@ -320,7 +320,7 @@ func buildMarkdownReport(domain string, findings []Finding, intel *Intel) string
 	if len(intel.GPSClusters) > 0 {
 		b.WriteString("## Locations\n\n")
 		for i, c := range intel.GPSClusters {
-			fmt.Fprintf(&b, "%d. %.6f, %.6f — %d photo(s) — %s\n", i+1, c.Latitude, c.Longitude, c.Count, c.MapsURL)
+			fmt.Fprintf(&b, "%d. %.6f, %.6f, %d photo(s), %s\n", i+1, c.Latitude, c.Longitude, c.Count, c.MapsURL)
 		}
 		b.WriteString("\n")
 	}
@@ -366,8 +366,8 @@ func formatCounts(m map[string]int) string {
 
 // writeSoftwareCSV emits the software inventory through a real CSV writer.
 //
-// Every value here came out of a document downloaded from an untrusted host —
-// or, more cheaply, straight off a Server: response header — and the file
+// Every value here came out of a document downloaded from an untrusted host,
+// or, more cheaply, straight off a Server: response header, and the file
 // exists to be opened in a spreadsheet. Go's %q is not CSV quoting: it escapes
 // an embedded quote as \" rather than "", which breaks the field boundary and
 // hands the next cell to the attacker unquoted. Neither form neutralises a
@@ -417,7 +417,7 @@ func csvSafe(v string) string {
 // document. Cell separators and inline HTML are the two things that let a
 // value change the shape of the report rather than just its content.
 //
-// This is not the XSS sink — report.html is, and that one escapes properly.
+// This is not the XSS sink, report.html is, and that one escapes properly.
 // It matters because report.md is meant to be pasted into a deliverable, and a
 // value should never be able to forge a table cell or smuggle a tag into
 // whatever renders it.

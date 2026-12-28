@@ -11,9 +11,9 @@ import (
 // Deciding what to fetch, and in what order.
 //
 // A large domain yields far more URLs than anyone wants to fetch, and they are
-// not equally worth fetching. Measured on one site: of 5,040 archive URLs
+// not equally worth fetching. Measured on a large shop: of 5,040 archive URLs
 // matching the default extensions, 4,243 were JPEGs and 39 were PDFs. Taking
-// the first N — which is what a plain --limit did — can easily return not one
+// the first N, which is what a plain --limit did, can easily return not one
 // document. The signal was in 0.8% of the queue.
 //
 // Two things happen here. Captures the archive already told us about are
@@ -28,7 +28,7 @@ const emptyDigest = "3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ"
 // this small is a spacer, an icon, or an error page.
 const minUsefulSize = 1024
 
-// docExtensions carry authored metadata — a person, an organisation, a
+// docExtensions carry authored metadata, a person, an organisation, a
 // template, a revision history.
 var docExtensions = map[string]int{
 	".pdf": 100, ".docx": 100, ".doc": 95, ".xlsx": 95, ".xls": 90,
@@ -76,8 +76,8 @@ type prioritized struct {
 
 // prioritize filters and orders the fetch queue.
 //
-// URLs with no archive record — from the crawler, a search engine, a bucket
-// listing — are never dropped, because nothing is known about them. Only a
+// URLs with no archive record, from the crawler, a search engine, a bucket
+// listing, are never dropped, because nothing is known about them. Only a
 // capture the archive positively told us about can be ruled out.
 func prioritize(urls []string, cfg *Config) prioritized {
 	out := prioritized{}

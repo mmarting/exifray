@@ -95,7 +95,7 @@ func TestPDFPrefersTrailerInfoOverOutlines(t *testing.T) {
 << /Type /Outlines /Title (1. Introduction) >>
 endobj
 9 0 obj
-<< /Producer (pdfTeX-1.40.9) /Title (Dvipdfm User's Manual) /Creator (Nicola Asuni) >>
+<< /Producer (pdfTeX-1.40.9) /Title (Dvipdfm User's Manual) /Creator (Nora Sample) >>
 endobj
 trailer
 << /Info 9 0 R /Root 2 0 R >>
@@ -105,8 +105,8 @@ trailer
 	if fields["Title"] != "Dvipdfm User's Manual" {
 		t.Errorf("Title = %q, want the document title, not an outline entry", fields["Title"])
 	}
-	if fields["Creator"] != "Nicola Asuni" {
-		t.Errorf("Creator = %q, want %q", fields["Creator"], "Nicola Asuni")
+	if fields["Creator"] != "Nora Sample" {
+		t.Errorf("Creator = %q, want %q", fields["Creator"], "Nora Sample")
 	}
 }
 
@@ -167,7 +167,7 @@ trailer
 `
 	fields := extractFieldsFromPDF(t, []byte(pdf))
 	if fields["IncrementalUpdates"] != "2" {
-		t.Errorf("IncrementalUpdates = %q, want %q — prior revisions may be recoverable",
+		t.Errorf("IncrementalUpdates = %q, want %q, prior revisions may be recoverable",
 			fields["IncrementalUpdates"], "2")
 	}
 }

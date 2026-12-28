@@ -102,7 +102,7 @@ func TestArchiveFallbackNotUsedWhenLiveSucceeds(t *testing.T) {
 		t.Errorf("Author = %q, want the live copy", res.Fields["Author"])
 	}
 	if res.Archived {
-		t.Error("Archived = true, want false — the live host answered")
+		t.Error("Archived = true, want false, the live host answered")
 	}
 	if n := atomic.LoadInt32(&archiveHits); n != 0 {
 		t.Errorf("archive was hit %d times despite a healthy live host", n)

@@ -8,7 +8,7 @@ import (
 // Recognising a file by what it is rather than by what it is called.
 //
 // The extension filter is the whole basis for deciding what to fetch, and on a
-// modern site there are no extensions. one site has 1,115 URLs in the
+// modern site there are no extensions. One had 1,115 URLs in the
 // archive and not one ends in .jpg or .pdf: images are served through
 // /_next/image?url=… and the type is only visible in the response. Filtering
 // by name found one URL there; the archive's own mimetype column shows 33

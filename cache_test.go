@@ -122,7 +122,7 @@ func TestCacheAvoidsRefetch(t *testing.T) {
 		t.Fatalf("author mismatch: %q / %q", first.Fields["Author"], second.Fields["Author"])
 	}
 	if n := atomic.LoadInt32(&hits); n != 1 {
-		t.Errorf("server was hit %d times, want 1 — the second read should come from cache", n)
+		t.Errorf("server was hit %d times, want 1, the second read should come from cache", n)
 	}
 }
 
@@ -266,7 +266,7 @@ func TestDiscoveryCacheIsPerSourceAndDomain(t *testing.T) {
 func TestDegradedDiscoveryIsNotCached(t *testing.T) {
 	// A provider that throttles by answering 200 with a short list looks like
 	// success from here. Caching that freezes the degraded view for the whole
-	// TTL. Measured on one site: the same command returned 3, 32 and 32
+	// TTL. Measured on one domain: the same command returned 3, 32 and 32
 	// URLs on three consecutive runs.
 	c, _ := newCache(t.TempDir(), 0)
 
@@ -307,7 +307,7 @@ func TestGenuineShrinkIsStillCached(t *testing.T) {
 
 	got, _ := c.GetDiscovery("a.com", "wayback")
 	if len(got) != 12 {
-		t.Errorf("cache holds %d, want the updated 12 — a modest drop is a real change", len(got))
+		t.Errorf("cache holds %d, want the updated 12, a modest drop is a real change", len(got))
 	}
 }
 

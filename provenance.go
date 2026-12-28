@@ -119,8 +119,8 @@ func xmpBlockOf(data []byte) string {
 
 // C2PA embeds a cryptographically signed manifest recording what made a file,
 // on what device, whether a generative model was involved, and what it was
-// edited from. Adoption is no longer marginal — camera makers, Adobe and the
-// large image generators all emit it — and unlike ordinary metadata it is
+// edited from. Adoption is no longer marginal, camera makers, Adobe and the
+// large image generators all emit it, and unlike ordinary metadata it is
 // signed, so what it says is harder to have faked by accident.
 //
 // The manifest is CBOR inside a JUMBF box. Decoding it properly means carrying

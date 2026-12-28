@@ -216,7 +216,7 @@ func printFindings(findings []Finding, showURLs bool) {
 		bold.Fprintf(os.Stderr, "  %s\n", string(cat))
 
 		if cat == CategoryGPS {
-			// GPS findings are unique per location — show each with Maps link
+			// GPS findings are unique per location, show each with Maps link
 			for _, f := range items {
 				lat, lon := f.Details["Latitude"], f.Details["Longitude"]
 				green.Fprintf(os.Stderr, "    ✓ ")
@@ -229,7 +229,7 @@ func printFindings(findings []Finding, showURLs bool) {
 			continue
 		}
 
-		// Deduplicate by value — group files under the same finding
+		// Deduplicate by value, group files under the same finding
 		deduped := dedupByValue(items)
 		for _, d := range deduped {
 			green.Fprintf(os.Stderr, "    ✓ ")
@@ -383,7 +383,7 @@ func printIntel(intel *Intel) {
 		fmt.Fprintln(os.Stderr)
 		bold.Fprintf(os.Stderr, "  Metadata hygiene\n")
 		green.Fprintf(os.Stderr, "    ✓ ")
-		fmt.Fprintf(os.Stderr, "%d%% of %d documents carry no author — %s\n",
+		fmt.Fprintf(os.Stderr, "%d%% of %d documents carry no author, %s\n",
 			intel.Hygiene.StrippedPct, intel.Hygiene.Documents, intel.Hygiene.Assessment)
 		for i, f := range intel.Hygiene.Leaks {
 			if i >= 5 {
@@ -487,13 +487,13 @@ func throttleHint(source string, err error) string {
 	base := "rate limited by the provider"
 	switch source {
 	case "otx", "passivedns":
-		return base + " — a free otx_api_key raises the limit"
+		return base + ", a free otx_api_key raises the limit"
 	case "urlscan":
-		return base + " — a free urlscan_api_key raises the limit"
+		return base + ", a free urlscan_api_key raises the limit"
 	case "certspotter":
-		return base + " — the keyless tier is a few queries per hour"
+		return base + ", the keyless tier is a few queries per hour"
 	case "duckduckgo":
-		return base + " — keyless search throttles after a few queries"
+		return base + ", keyless search throttles after a few queries"
 	}
 	return base + " (" + err.Error() + ")"
 }

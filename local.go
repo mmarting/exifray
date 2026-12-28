@@ -13,7 +13,7 @@ import (
 
 // Local-file input.
 //
-// Plenty of engagements start with documents already on disk — pulled by
+// Plenty of engagements start with documents already on disk, pulled by
 // another tool, handed over by the client, or carved out of a capture. Making
 // the extractor reachable without the network turns exifray into a batch
 // metadata processor as well as a discovery tool, and reuses every parser and

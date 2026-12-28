@@ -97,7 +97,7 @@ func TestSoftwareVersusPerson(t *testing.T) {
 			t.Errorf("looksLikeSoftware(%q) = false, want true", s)
 		}
 	}
-	people := []string{"Daniel Example", "Nicola Asuni", "Ana María Ruiz"}
+	people := []string{"Daniel Example", "Nora Sample", "Ana María Ruiz"}
 	for _, p := range people {
 		if looksLikeSoftware(p) {
 			t.Errorf("looksLikeSoftware(%q) = true, want false", p)
@@ -124,7 +124,7 @@ func TestDetectSecrets(t *testing.T) {
 
 func TestDetectClassification(t *testing.T) {
 	r := MetadataResult{Fields: map[string]string{
-		"Subject": "INTERNAL USE ONLY — do not circulate",
+		"Subject": "INTERNAL USE ONLY, do not circulate",
 	}}
 	got := detectClassification(r, "a.com/x.docx")
 	if len(got) != 1 {
@@ -236,7 +236,7 @@ func pngChunk(typ string, payload []byte) []byte {
 
 func TestPNGCompressedTextChunks(t *testing.T) {
 	// zTXt was documented as supported but never implemented, and the iTXt
-	// compression flag was ignored — which is where large XMP packets live.
+	// compression flag was ignored, which is where large XMP packets live.
 	var zbuf bytes.Buffer
 	zw := zlib.NewWriter(&zbuf)
 	zw.Write([]byte("Jane Photographer"))

@@ -199,7 +199,7 @@ func detectUsers(r MetadataResult, filePath string) []Finding {
 		if len(val) < 3 || !isUsefulValue(val) || seen[strings.ToLower(val)] {
 			continue
 		}
-		// If it looks like software, skip — it belongs in the software category
+		// If it looks like software, skip, it belongs in the software category
 		if looksLikeSoftware(val) {
 			continue
 		}
@@ -243,7 +243,7 @@ func detectUsers(r MetadataResult, filePath string) []Finding {
 		}
 	}
 
-	// Copyright — a credit line, so the bar is higher than for an authoring
+	// Copyright, a credit line, so the bar is higher than for an authoring
 	// field. It has to survive prefix stripping, not be boilerplate, not be
 	// software, not be an organisation, and still read like a person's name.
 	if val, ok := r.Fields["Copyright"]; ok {
@@ -301,7 +301,7 @@ func detectEmails(r MetadataResult, filePath string) []Finding {
 //
 // A shallow text extractor reads literal strings out of content streams
 // without decoding fonts, so kerning and glyph positioning can split a word
-// across operators — "antifork.org" arrives as "antifork.or". Values from a
+// across operators, "antifork.org" arrives as "antifork.or". Values from a
 // defined metadata slot do not have that problem, and the output should not
 // present the two as equally reliable.
 func provenanceConfidence(field, normal string) string {
@@ -366,7 +366,7 @@ func detectSoftware(r MetadataResult, filePath string) []Finding {
 		if !isUsefulValue(val) {
 			continue
 		}
-		// Skip if it's a printer — handled by detectPrinters
+		// Skip if it's a printer, handled by detectPrinters
 		if looksLikePrinter(val) {
 			continue
 		}
@@ -374,7 +374,7 @@ func detectSoftware(r MetadataResult, filePath string) []Finding {
 		if userAgentStr.MatchString(val) {
 			continue
 		}
-		// Normalize Canva entries — strip doc/user/brand/template params
+		// Normalize Canva entries, strip doc/user/brand/template params
 		val = normalizeSoftware(val)
 		key := strings.ToLower(val)
 		if seen[key] {
@@ -389,7 +389,7 @@ func detectSoftware(r MetadataResult, filePath string) []Finding {
 		})
 	}
 
-	// Creator — if it looks like software (which it usually is in PDFs)
+	// Creator, if it looks like software (which it usually is in PDFs)
 	if val, ok := r.Fields["Creator"]; ok {
 		val = strings.TrimSpace(val)
 		if isUsefulValue(val) && looksLikeSoftware(val) && !looksLikePrinter(val) && !userAgentStr.MatchString(val) {
@@ -861,8 +861,8 @@ func detectClassification(r MetadataResult, filePath string) []Finding {
 }
 
 // looksLikePerson is a positive signal that a value names a human, used to
-// stop product names without a dotted version — "Macromedia Fireworks 8" was
-// previously reported as a user — from being classified as people.
+// stop product names without a dotted version, "Macromedia Fireworks 8" was
+// previously reported as a user, from being classified as people.
 func looksLikePerson(val string) bool {
 	fields := strings.Fields(val)
 	if len(fields) < 2 || len(fields) > 4 {

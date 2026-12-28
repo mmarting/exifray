@@ -16,8 +16,8 @@ import (
 //
 // Every source returns URLs; the extension filter keeps the files and drops
 // everything else. On one site that meant discarding 1,214 sitemap entries
-// and 1,783 Common Crawl URLs — around three thousand pages known to exist on
-// the target — and then asking the crawler to rediscover the site from the
+// and 1,783 Common Crawl URLs, around three thousand pages known to exist on
+// the target, and then asking the crawler to rediscover the site from the
 // root within a 60-page budget.
 //
 // Those pages are the cheapest lead available: something else has already

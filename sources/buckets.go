@@ -16,7 +16,7 @@ func init() { Register(&Buckets{}) }
 // Buckets probes public object storage named after the target.
 //
 // Organisations park documents in storage buckets constantly, and a bucket
-// left world-listable hands over a complete file index — which is a better
+// left world-listable hands over a complete file index, which is a better
 // document list than any crawler produces, because nothing has to link to the
 // files for them to be found.
 //

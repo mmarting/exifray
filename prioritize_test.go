@@ -100,7 +100,7 @@ func TestScoreURLPrefersRealTypeOverExtension(t *testing.T) {
 	sources.RecordCapture(real, sources.Capture{Timestamp: "2020", Status: "200", MimeType: "application/pdf", Length: 500000})
 
 	if scoreURL(real) <= scoreURL(liar) {
-		t.Errorf("a .pdf served as text/html scored %d, not below a real PDF at %d — the archive told us what it is",
+		t.Errorf("a .pdf served as text/html scored %d, not below a real PDF at %d, the archive told us what it is",
 			scoreURL(liar), scoreURL(real))
 	}
 }

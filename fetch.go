@@ -30,7 +30,7 @@ type Fetcher struct {
 	cache *Cache
 
 	// archiveLimiter throttles Wayback traffic on its own budget. The archive
-	// rate-limits by IP, and the fallback issues one request per dead file —
+	// rate-limits by IP, and the fallback issues one request per dead file,
 	// on a domain with tens of thousands of dead URLs, sharing the global
 	// rate limit would either throttle the whole scan or get the archive to
 	// throttle us.
@@ -201,7 +201,7 @@ func totalSizeFromResponse(resp *http.Response, fallback int64) int64 {
 // This is the single change that most affects yield. Passive sources hand back
 // URLs that were live years ago; on a mature target most of them 404 now, and
 // every one of those was previously counted as "offline" and discarded. The
-// document still exists — in the archive — and archived copies are frequently
+// document still exists, in the archive, and archived copies are frequently
 // the better find, because they predate whoever started stripping metadata.
 func (f *Fetcher) fetchWithFallback(ctx context.Context, rawURL string, start, length int64) (*fetchResult, error) {
 	var (

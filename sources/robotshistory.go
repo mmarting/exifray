@@ -20,7 +20,7 @@ func init() { Register(&RobotsHistory{}) }
 // A Disallow line is a curated list, written by the organisation, of the paths
 // it did not want a crawler to see: admin panels, staging areas, upload
 // directories, internal tooling. The current file only shows what is still
-// being hidden — the interesting entries are the ones removed years ago, when
+// being hidden, the interesting entries are the ones removed years ago, when
 // the directory was retired from the site but not from the server.
 //
 // One CDX query returns every distinct version, so the whole history costs

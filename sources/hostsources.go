@@ -85,7 +85,7 @@ func (c *Chaos) Label() string { return "Chaos (ProjectDiscovery)" }
 func (c *Chaos) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	key := GetAPIKey("chaos_api_key")
 	if key == "" {
-		return nil, &ErrNeedsConfig{Hint: "requires API key — see ~/.exifray.conf"}
+		return nil, &ErrNeedsConfig{Hint: "requires API key, see ~/.exifray.conf"}
 	}
 
 	apiURL := fmt.Sprintf("https://dns.projectdiscovery.io/dns/%s/subdomains", url.PathEscape(domain))

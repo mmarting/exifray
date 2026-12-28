@@ -31,7 +31,7 @@ func (w *Wayback) Discover(ctx context.Context, domain string, client *http.Clie
 
 	// A second sweep by recorded content type, for files served without an
 	// extension. A site built on a framework that resizes images through an
-	// endpoint has no .jpg anywhere: one site has 1,115 archived URLs
+	// endpoint has no .jpg anywhere: one had 1,115 archived URLs
 	// and not one names an image, while the archive's own mimetype column
 	// shows 33 of them.
 	if byType, _, err := w.sweep(ctx, domain, client, cdxMimeFilter); err == nil {
@@ -106,7 +106,7 @@ func (w *Wayback) buildURL(domain, resumeKey, filter string) string {
 	// The archive returns all of this in the same response as the URL, so it
 	// is free. It is what lets the scan skip a capture that served a redirect,
 	// collapse URLs whose content is byte-identical, and rank real documents
-	// above stock photography — all before spending a request.
+	// above stock photography, all before spending a request.
 	v.Set("fl", "timestamp,original,mimetype,statuscode,digest,length")
 	v.Set("collapse", "urlkey")
 	v.Set("limit", fmt.Sprintf("%d", waybackPageSize))

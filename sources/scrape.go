@@ -182,8 +182,8 @@ func (s *Scrape) crawlPage(ctx context.Context, pageURL, domain string, client *
 // file URLs separately.
 //
 // Scope is enforced here. The original signature took the target domain and
-// never used it, so every absolute link on the page — CDNs, partner sites,
-// third-party trackers — was returned and subsequently downloaded.
+// never used it, so every absolute link on the page, CDNs, partner sites,
+// third-party trackers, was returned and subsequently downloaded.
 func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, assets []string, err error) {
 	tokenizer := html.NewTokenizer(r)
 	seen := make(map[string]bool)

@@ -14,7 +14,7 @@ import (
 //
 // A document's core properties name one person: whoever last saved it. The
 // rest of the package names everybody who touched it, where it was stored,
-// what it was built from and which device it was printed on — which is the
+// what it was built from and which device it was printed on, which is the
 // difference between one name and an org chart.
 
 const ooxmlPartLimit = 8 * 1024 * 1024
@@ -118,7 +118,7 @@ func extractOOXMLRevisions(f *zip.File, result *MetadataResult) {
 }
 
 // extractOOXMLSettings reads word/settings.xml, whose attachedTemplate often
-// points at a template on a network share — which names the share, and usually
+// points at a template on a network share, which names the share, and usually
 // the department that owns it.
 func extractOOXMLSettings(f *zip.File, result *MetadataResult) {
 	content := readZipPart(f)

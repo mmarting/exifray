@@ -18,8 +18,8 @@ import (
 //
 // Scans became large once discovery started working: a domain that used to
 // yield four URLs now yields tens of thousands, most of them dead and each
-// costing a live 404 plus an archive fetch. Re-running such a scan — to add a
-// source, to change a filter, or simply because it was interrupted — should
+// costing a live 404 plus an archive fetch. Re-running such a scan, to add a
+// source, to change a filter, or simply because it was interrupted, should
 // not repeat the network work that already succeeded.
 
 // cacheEntry is one stored result.
@@ -268,7 +268,7 @@ const degradedFactor = 4
 // A result markedly worse than what is already stored is not written. A
 // provider that throttles by answering 200 with a short list rather than 429
 // looks like success from here, and caching that freezes the degraded view for
-// the whole TTL. Measured on one site, the same command returned 3, 32
+// the whole TTL. Measured on one domain, the same command returned 3, 32
 // and 32 URLs on three consecutive runs; without this the first of those would
 // have poisoned the next day of scans.
 func (c *Cache) PutDiscovery(domain, source string, urls, hosts []string, snapshots [][2]string) {

@@ -28,8 +28,8 @@ func init() {
 //
 // DuckDuckGo is used keyless. Bing, Mojeek and Startpage were all measured
 // from this code and none of them serve site:+filetype: results to an
-// unauthenticated client any more — Bing returns an empty result set and the
-// others answer with a captcha — so they are not included. Brave is offered
+// unauthenticated client any more, Bing returns an empty result set and the
+// others answer with a captcha, so they are not included. Brave is offered
 // instead, behind its own key.
 //
 // Search engines rate-limit and occasionally serve a challenge page. A failure
@@ -40,7 +40,7 @@ func init() {
 func dorkFileTypes() []string {
 	configured := Extensions()
 	// Kept short deliberately. Each entry is one query against a keyless
-	// endpoint, and DuckDuckGo starts answering 202 after a handful — so
+	// endpoint, and DuckDuckGo starts answering 202 after a handful, so
 	// asking for ten filetypes reliably got throttled before finishing.
 	preferred := []string{"pdf", "docx", "xlsx", "pptx", "doc"}
 
@@ -231,7 +231,7 @@ func (b *Brave) Label() string { return "Brave Search" }
 func (b *Brave) Discover(ctx context.Context, domain string, client *http.Client) ([]string, error) {
 	key := GetAPIKey("brave_api_key")
 	if key == "" {
-		return nil, &ErrNeedsConfig{Hint: "requires API key — see ~/.exifray.conf"}
+		return nil, &ErrNeedsConfig{Hint: "requires API key, see ~/.exifray.conf"}
 	}
 
 	types := dorkFileTypes()
