@@ -549,14 +549,67 @@ func (p pdfPath) rect() (pdfBox, bool) {
 	}
 	b := boxAround(p.xs, p.ys)
 	const slack = 0.6
+	corners := map[[2]bool]bool{}
 	for i := range p.xs {
 		nearX := math.Abs(p.xs[i]-b.x0) < slack || math.Abs(p.xs[i]-b.x1) < slack
 		nearY := math.Abs(p.ys[i]-b.y0) < slack || math.Abs(p.ys[i]-b.y1) < slack
 		if !nearX || !nearY {
 			return pdfBox{}, false
 		}
+		corners[[2]bool{p.xs[i] > (b.x0+b.x1)/2, p.ys[i] > (b.y0+b.y1)/2}] = true
 	}
-	return b, true
+	// A thin slanted line has all its points close to two of the corners.
+	return b, len(corners) == 4
+}
+
+// turn is positive when the path goes one way around and negative the other.
+func (p pdfPath) turn() float64 {
+	sum := 0.0
+	for i := range p.xs {
+		j := (i + 1) % len(p.xs)
+		sum += p.xs[i]*p.ys[j] - p.xs[j]*p.ys[i]
+	}
+	return sum
+}
+
+// maxFrameParts keeps the search for frames short in a drawing of thousands
+// of parts, which is a map or a chart.
+const maxFrameParts = 200
+
+// holeIn reports whether q is a hole in p that takes most of it, as in a
+// border drawn as two rectangles.
+func (p pdfPath) holeIn(q pdfPath, evenOdd bool) bool {
+	b, ok := p.rect()
+	if !ok || len(q.xs) < 3 {
+		return false
+	}
+	in := boxAround(q.xs, q.ys)
+	return in.x0 >= b.x0 && in.x1 <= b.x1 && in.y0 >= b.y0 && in.y1 <= b.y1 &&
+		in.area() > 0.5*b.area() && in.area() < b.area() && (evenOdd || p.turn()*q.turn() < 0)
+}
+
+func isFrame(paths []pdfPath, i int, evenOdd bool) bool {
+	if len(paths) < 2 || len(paths) > maxFrameParts {
+		return false
+	}
+	for j := range paths {
+		if j != i && paths[i].holeIn(paths[j], evenOdd) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHole(paths []pdfPath, i int, evenOdd bool) bool {
+	if len(paths) < 2 || len(paths) > maxFrameParts {
+		return false
+	}
+	for j := range paths {
+		if j != i && paths[j].holeIn(paths[i], evenOdd) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
@@ -589,11 +642,12 @@ func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
 		X, Y := st.ctm.at(x, y)
 		q.xs, q.ys = append(q.xs, X), append(q.ys, Y)
 	}
-	paint := func(fill, stroke bool) {
+	paint := func(fill, stroke, evenOdd bool) {
 		p.order++
 		if fill && len(paths) > 0 {
-			for _, q := range paths {
-				if len(q.xs) == 0 {
+			for i, q := range paths {
+				// A frame does not cover what is inside, and its hole paints nothing.
+				if len(q.xs) == 0 || isFrame(paths, i, evenOdd) || isHole(paths, i, evenOdd) {
 					continue
 				}
 				b, ok := q.rect()
@@ -800,13 +854,13 @@ func (p *pdfPage) run(content, res []byte, st pdfState, depth int) {
 		case "W", "W*":
 			clipOp = true
 		case "f", "F", "f*":
-			paint(true, false)
+			paint(true, false, t.text == "f*")
 			endPath()
 		case "B", "B*", "b", "b*":
-			paint(true, true)
+			paint(true, true, strings.HasSuffix(t.text, "*"))
 			endPath()
 		case "S", "s":
-			paint(false, true)
+			paint(false, true, false)
 			endPath()
 		case "n":
 			endPath()
