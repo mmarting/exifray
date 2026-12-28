@@ -1114,7 +1114,14 @@ func (p *pdfPage) covered(top []pdfBox, page pdfBox) ([]coveredLine, int) {
 		check := func(list []int) {
 			for _, i := range list {
 				b := &all[i]
-				if !b.has(g.lowX, g.lowY) || !b.has(g.highX, g.highY) {
+				low, high := b.has(g.lowX, g.lowY), b.has(g.highX, g.highY)
+				if !low && !high {
+					continue
+				}
+				// A gradient is painted in thin strips, and one letter can
+				// lie on several. Any of them is a background that is not black.
+				strip := b.order < g.order && !dark(b.color)
+				if !strip && (!low || !high) {
 					continue
 				}
 				if b.order > g.order {

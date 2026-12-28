@@ -231,6 +231,7 @@ func TestCoveredText(t *testing.T) {
 		"white text on a dark band": {"0 g 95 695 305 20 re f 1 g\n" + text, "", false},
 		"box clipped out":           {text + "q 0 0 50 50 re W n 0 g 95 695 305 20 re f Q", "", false},
 		"box under an image":        {text + "0 g 95 695 305 20 re f 1 g 95 695 305 20 re f", "", false},
+		"gradient over a black box": {"0 g 95 695 305 20 re f 0.8 g 95 695 305 4 re f 95 699 305 4 re f 95 703 305 4 re f 95 707 305 8 re f 0 g\n" + text, "", false},
 		"dark blue cover":           {text + "0 0.1 0.4 rg 95 695 305 20 re f", "", false},
 		"black page":                {text + "0 g 0 0 600 800 re f", "", false},
 		"also in the next line":     {text + "0 g 95 695 305 20 re f BT /F1 12 Tf 100 600 Td (Laura Example, Sample Street) Tj ET", "", false},
