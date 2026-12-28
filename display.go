@@ -143,12 +143,8 @@ func sourcePrefix(index, total int) string {
 	return fmt.Sprintf("%*d/%d", width, index, total)
 }
 
-func printSourceResult(index, total int, label string, urlCount, fileCount int, skipped bool) {
+func printSourceResult(index, total int, label string, urlCount, fileCount int) {
 	prefix := sourcePrefix(index, total)
-	if skipped {
-		dim.Fprintf(os.Stderr, "  [skip] %-35s\n", label)
-		return
-	}
 	green.Fprintf(os.Stderr, "  [%s] ", prefix)
 	fmt.Fprintf(os.Stderr, "%-35s ", label)
 	cyan.Fprintf(os.Stderr, "%d URLs", urlCount)

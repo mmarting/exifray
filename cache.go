@@ -231,6 +231,7 @@ type discoveryEntry struct {
 	URLs      []string    `json:"urls"`
 	Hosts     []string    `json:"hosts,omitempty"`
 	Snapshots [][2]string `json:"snapshots,omitempty"`
+	Downloads []string    `json:"downloads,omitempty"`
 }
 
 func (c *Cache) discoveryPath(domain, source string) string {
@@ -263,6 +264,9 @@ func (c *Cache) GetDiscovery(domain, source string) ([]string, bool) {
 	}
 	for _, snap := range e.Snapshots {
 		sources.RecordSnapshot(snap[0], snap[1])
+	}
+	for _, u := range e.Downloads {
+		sources.MarkDownload(u)
 	}
 
 	c.mu.Lock()
@@ -303,6 +307,11 @@ func (c *Cache) PutDiscovery(domain, source string, urls, hosts []string, snapsh
 		URLs:      urls,
 		Hosts:     hosts,
 		Snapshots: snapshots,
+	}
+	for _, u := range urls {
+		if sources.IsDownload(u) {
+			entry.Downloads = append(entry.Downloads, u)
+		}
 	}
 	data, err := json.Marshal(entry)
 	if err != nil {

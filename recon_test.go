@@ -6,7 +6,11 @@ import (
 	"sync"
 	"testing"
 
+	"context"
+	"fmt"
 	"github.com/mmarting/exifray/sources"
+	"net/http"
+	"net/http/httptest"
 )
 
 // --- prior revisions ---------------------------------------------------------
@@ -929,6 +933,46 @@ func TestMimeToExt(t *testing.T) {
 	for in, want := range cases {
 		if got := mimeToExt(in); got != want {
 			t.Errorf("mimeToExt(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Content managers link to documents that have no file extension.
+func TestLinksWithoutExtension(t *testing.T) {
+	page := `<a href="/-/media/1a2b3c4d.ashx?rev=1">Results</a> <a href="/-/media/1a2b3c4d.ashx?rev=2">Results again</a>
+		<a href="/report/2025">Annual report <span>(PDF, 2.3 MB)</span></a>
+		<a href="/get/17" download>Price list</a> <a href="/view.aspx?DocumentID=9">Manual</a>
+		<a href="/products/pdf-editor">Our PDF editor</a> <a href="/downloads-policy">Policy</a> <a href="/about">About us`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path != "/" && r.URL.Path != "" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, page)
+	}))
+	defer srv.Close()
+
+	sources.SetExtensions([]string{".pdf"})
+	defer sources.SetExtensions(nil)
+	links := sources.ExtractFileLinks(context.Background(), srv.Client(), srv.URL+"/", "127.0.0.1")
+	got := map[string]bool{}
+	for _, u := range dedup(filterByExtension(links, []string{".pdf"})) {
+		got[strings.TrimPrefix(u, srv.URL)] = true
+	}
+	for _, want := range []string{"/-/media/1a2b3c4d.ashx?rev=1", "/report/2025", "/get/17", "/view.aspx?DocumentID=9"} {
+		if !got[want] {
+			t.Errorf("%s was not found", want)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("got %v", got)
+	}
+
+	exts := []string{".pdf", ".xlsx"}
+	for ext, want := range map[string]bool{".pdf": true, ".docx": true, ".mp4": false, "": false, ".jpg": false} {
+		if wanted(ext, exts) != want {
+			t.Errorf("wanted(%q) = %v", ext, !want)
 		}
 	}
 }

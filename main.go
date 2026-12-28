@@ -489,6 +489,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 	// them. Waiting for every source before printing anything left the screen
 	// on a bare "Discovery" heading for minutes and then dumped nineteen lines
 	// at once, which reads as a hang.
+	var unused []string
 	for i := range discovered {
 		waitForSource(ctx, cfg, done, i, allSources)
 		r := discovered[i]
@@ -499,7 +500,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 					printSourceSkip(i+1, len(allSources), src.Label(),
 						"opt-in, enable with -s "+src.Name())
 				} else {
-					printSourceResult(i+1, len(allSources), src.Label(), 0, 0, true)
+					unused = append(unused, src.Name())
 				}
 			}
 			sourceResults = append(sourceResults, SourceResult{
@@ -552,7 +553,7 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 
 		fileURLs := filterByExtension(r.urls, cfg.Extensions)
 		if !cfg.Quiet && !cfg.JSON {
-			printSourceResult(i+1, len(allSources), src.Label(), len(r.urls), len(fileURLs), false)
+			printSourceResult(i+1, len(allSources), src.Label(), len(r.urls), len(fileURLs))
 			if r.cached {
 				dim.Fprintf(os.Stderr, "        (from cache)\n")
 			}
@@ -563,6 +564,9 @@ func processDomain(ctx context.Context, cfg *Config, domain string, f *Fetcher) 
 		})
 	}
 	dwg.Wait()
+	if len(unused) > 0 && !cfg.Quiet && !cfg.JSON {
+		dim.Fprintf(os.Stderr, "  Not used: %s\n", strings.Join(unused, ", "))
+	}
 
 	// --- Harvest the pages discovery already proved exist ---
 	if harvested := harvestKnownPages(ctx, cfg, domain, f, allURLs); len(harvested) > 0 {
@@ -1189,6 +1193,10 @@ func normalizeURLKey(raw string) string {
 	host = strings.TrimSuffix(host, ":443")
 	path := strings.TrimRight(u.Path, "/")
 	key := host + path
+	if strings.Contains(path, "/-/media/") {
+		// Here the query is only the version of the file.
+		return key
+	}
 	if u.RawQuery != "" {
 		key += "?" + u.RawQuery
 	}
@@ -1209,7 +1217,7 @@ func filterByExtension(urls []string, exts []string) []string {
 	var filtered []string
 	for _, u := range urls {
 		ext := strings.ToLower(filepath.Ext(urlPath(u)))
-		if extSet[ext] {
+		if extSet[ext] || sources.IsDownload(u) {
 			filtered = append(filtered, u)
 			continue
 		}

@@ -147,7 +147,7 @@ func (s *Scrape) crawlable(rawURL, domain string) bool {
 		return false
 	}
 	// Do not follow links to the files themselves; they are the payload.
-	return !HasTargetExtension(rawURL)
+	return !HasTargetExtension(rawURL) && !IsDownload(rawURL)
 }
 
 // crawlPage fetches one URL and splits what it finds into pages worth
@@ -168,6 +168,10 @@ func (s *Scrape) crawlPage(ctx context.Context, pageURL, domain string, client *
 	base, err := url.Parse(pageURL)
 	if err != nil {
 		return nil, nil, err
+	}
+	// The links of a page are relative to where the redirects ended.
+	if resp.Request != nil && resp.Request.URL != nil {
+		base = resp.Request.URL
 	}
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -207,19 +211,56 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 		"script": {"src"},
 	}
 
+	// A link without a file extension waits for its text, which can say that it
+	// is a document.
+	var pending struct {
+		url, mime string
+		attr      bool
+		text      strings.Builder
+	}
+	settle := func() {
+		if pending.url == "" {
+			return
+		}
+		if looksLikeDownload(pending.url, pending.text.String(), pending.mime, pending.attr) {
+			MarkDownload(pending.url)
+			assets = append(assets, pending.url)
+		} else {
+			links = append(links, pending.url)
+		}
+		pending.url = ""
+	}
+
 	for {
 		tt := tokenizer.Next()
 		if tt == html.ErrorToken {
 			break
+		}
+		if pending.url != "" {
+			if tt == html.TextToken && pending.text.Len() < 400 {
+				pending.text.Write(tokenizer.Text())
+				pending.text.WriteByte(' ')
+				continue
+			}
+			if tt == html.EndTagToken {
+				if name, _ := tokenizer.TagName(); string(name) == "a" {
+					settle()
+				}
+				continue
+			}
 		}
 		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
 			continue
 		}
 
 		t := tokenizer.Token()
-		attrs, ok := urlAttrs[strings.ToLower(t.Data)]
+		tag := strings.ToLower(t.Data)
+		attrs, ok := urlAttrs[tag]
 		if !ok {
 			continue
+		}
+		if tag == "a" {
+			settle()
 		}
 
 		for _, attr := range attrs {
@@ -247,9 +288,23 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 					if err != nil || !InScope(u.Host, domain) {
 						continue
 					}
-					if HasTargetExtension(resolved) {
+					switch {
+					case HasTargetExtension(resolved):
 						assets = append(assets, resolved)
-					} else {
+					case tag == "a":
+						pending.url, pending.mime, pending.attr = resolved, "", false
+						pending.text.Reset()
+						for _, x := range t.Attr {
+							switch strings.ToLower(x.Key) {
+							case "download":
+								pending.attr = true
+							case "type":
+								pending.mime = strings.ToLower(x.Val)
+							case "title", "aria-label":
+								pending.text.WriteString(x.Val + " ")
+							}
+						}
+					default:
 						links = append(links, resolved)
 					}
 				}
@@ -257,6 +312,7 @@ func (s *Scrape) extractURLs(r io.Reader, base *url.URL, domain string) (links, 
 		}
 	}
 
+	settle()
 	return links, assets, nil
 }
 

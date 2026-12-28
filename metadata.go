@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/rwcarlsen/goexif/exif"
+
+	"github.com/mmarting/exifray/sources"
 )
 
 const maxFileSize = 50 * 1024 * 1024 // 50MB
@@ -151,6 +153,12 @@ func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) Metadat
 		return result
 	}
 
+	// A link that only looked like a document can be a video or a login page.
+	if sources.IsDownload(rawURL) && !wanted(sniffFormat(res.data), f.cfg.Extensions) {
+		result.Error = "not one of the file types asked for"
+		return result
+	}
+
 	extractHTTPHeaders(res.header, &result)
 	result.Archived = res.archived
 	dispatchExtractor(ext, res.data, &result)
@@ -159,6 +167,29 @@ func extractMetadataOnce(ctx context.Context, f *Fetcher, rawURL string) Metadat
 	}
 	finishResult(&result)
 	return result
+}
+
+// wanted reports whether a detected format is among the extensions to look at.
+// The old Office formats share one signature, and so do the new ones.
+func wanted(ext string, exts []string) bool {
+	same := map[string]string{".doc": ".doc", ".xls": ".doc", ".ppt": ".doc", ".docx": ".docx", ".xlsx": ".docx", ".pptx": ".docx",
+		".docm": ".docx", ".xlsm": ".docx", ".pptm": ".docx", ".odt": ".docx", ".ods": ".docx", ".odp": ".docx", ".jpeg": ".jpg", ".tif": ".tiff"}
+	family := func(e string) string {
+		e = "." + strings.TrimPrefix(strings.ToLower(e), ".")
+		if s, ok := same[e]; ok {
+			return s
+		}
+		return e
+	}
+	if ext == "" {
+		return false
+	}
+	for _, e := range exts {
+		if family(e) == family(ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // rangedExtract tries to satisfy a file from a byte range instead of a whole
