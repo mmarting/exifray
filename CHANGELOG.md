@@ -8,6 +8,8 @@
 - The hidden values are masked in every output. `--show-hidden` shows them and `--no-hidden` skips these checks.
 - `--docs` looks only for documents.
 - Documents linked without a file extension are found too, such as `/-/media/1f2e3d.ashx` or `download.aspx?DocumentID=17`.
+- Links that a page has as data, for menus drawn with JavaScript, are read too.
+- The subdomains that the site links to are crawled before the ones that only appear in certificates.
 - `-H` adds headers to the requests to the target, and `--exclude` leaves out hosts and paths.
 - When a site refuses automated requests, exifray stops asking and says so.
 - `--output-dir` also writes `hidden.txt`, and the reports have a section for it.
@@ -15,6 +17,7 @@
 
 ### Fixed
 
+- The crawler spent part of its pages on pictures and styles.
 - The subdomains found by the sources were never visited, so `--expand-hosts` did nothing.
 - A file of the target could redirect to a server of another company and exifray followed it. It now stops there, unless `--follow-external` is given.
 
