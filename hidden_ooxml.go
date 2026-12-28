@@ -603,7 +603,18 @@ func hiddenWords(data []byte) []HiddenItem {
 		inRunPr  bool
 		lastDel  int
 		position int
+		// The "Click here to enter text" of a form field. Each open field has
+		// an entry, true while it still shows that text.
+		fields []bool
 	)
+	placeholder := func() bool {
+		for _, f := range fields {
+			if f {
+				return true
+			}
+		}
+		return false
+	}
 	for {
 		tok, err := d.Token()
 		if err != nil {
@@ -613,6 +624,12 @@ func hiddenWords(data []byte) []HiddenItem {
 		switch e := tok.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
+			case "sdt":
+				fields = append(fields, false)
+			case "showingPlcHdr":
+				if len(fields) > 0 {
+					fields[len(fields)-1] = true
+				}
 			case "r":
 				run.Reset()
 				vanish = false
@@ -635,8 +652,12 @@ func hiddenWords(data []byte) []HiddenItem {
 				inDel = false
 			case "t":
 				inText = false
+			case "sdt":
+				if len(fields) > 0 {
+					fields = fields[:len(fields)-1]
+				}
 			case "r":
-				if vanish && strings.TrimSpace(run.String()) != "" {
+				if vanish && !placeholder() && strings.TrimSpace(run.String()) != "" {
 					vanished = append(vanished, run.String())
 				}
 			}

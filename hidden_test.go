@@ -473,3 +473,27 @@ func TestValidIBAN(t *testing.T) {
 		}
 	}
 }
+
+func TestFormFieldsAreNotHiddenText(t *testing.T) {
+	run := `<w:r><w:rPr><w:vanish/></w:rPr><w:t>Click or tap here to enter some text</w:t></w:r>`
+	doc := func(pr string) []byte {
+		return zipOf(t, map[string]string{"word/document.xml": `<w:document><w:body><w:p><w:sdt><w:sdtPr>` + pr + `</w:sdtPr><w:sdtContent>` + run + `</w:sdtContent></w:sdt></w:p></w:body></w:document>`})
+	}
+	if got := hiddenOf(doc(`<w:showingPlcHdr/>`)); len(got) != 0 {
+		t.Errorf("placeholder: %s", kinds(got))
+	}
+	if got := hiddenOf(doc("")); len(got) != 1 {
+		t.Errorf("a filled field: %s", kinds(got))
+	}
+}
+
+func TestDataKindsByTitle(t *testing.T) {
+	for title, want := range map[string]string{"NUMERO DE IDENTIFICACION": dataIdentity, "FULL NAME": dataPeople, "Item number": ""} {
+		if got := strings.Join(dataKinds([]string{title}, []string{"a", "b", "c"}, 3), ","); got != want {
+			t.Errorf("%s = %q, want %q", title, got, want)
+		}
+	}
+	if got := dataKinds([]string{"COUNTRY CODE LIST", "FULL NAME"}, []string{"a", "b", "c"}, 250); len(got) != 0 {
+		t.Errorf("country list = %q", got)
+	}
+}

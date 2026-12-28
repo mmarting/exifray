@@ -135,7 +135,7 @@ var headerKinds = []struct {
 }{
 	{dataCredentials, regexp.MustCompile(`(?i)\b(passwords?|passwd|pwd|api[ _-]?keys?|secrets?|contrase[nñ]as?|private key|access token)\b`)},
 	{dataPay, regexp.MustCompile(`(?i)\b(salary|salaries|wages?|payroll|bonus|compensation|salarios?|sueldos?|n[oó]mina|gehalt|salaire)\b`)},
-	{dataIdentity, regexp.MustCompile(`(?i)\b(ssn|social security|passport|national id|dni|nif|nie|tax id|date of birth|dob|birth ?date|fecha de nacimiento)\b`)},
+	{dataIdentity, regexp.MustCompile(`(?i)\b(ssn|social security|passport|national id|identification number|id number|n[uú]mero de identificaci[oó]n|c[eé]dula|dni|nif|nie|tax id|date of birth|dob|birth ?date|fecha de nacimiento)\b`)},
 	{dataBank, regexp.MustCompile(`(?i)\b(iban|bic|swift|sort code|bank account|account number|routing number|cuenta bancaria)\b`)},
 	{dataPeople, regexp.MustCompile(`(?i)\b(surname|last ?name|first ?name|full ?name|employee(?: name| id)?|staff name|customer name|client name|contact(?: name| person)|apellidos?|nombre completo|empleado|nachname|vorname)\b`)},
 	{dataEmails, regexp.MustCompile(`(?i)\b(e-?mails?|email address|correo(?: electr[oó]nico)?)\b`)},
@@ -145,6 +145,7 @@ var headerKinds = []struct {
 }
 
 var (
+	countryListRe = regexp.MustCompile(`(?i)\b(country|subdivision|currency|language)[ _-]?(code|name|list)s?\b`)
 	hiddenEmailRe = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]{1,64}@[a-z0-9.\-]{1,190}\.[a-z]{2,24}\b`)
 	hiddenPhoneRe = regexp.MustCompile(`\+\d{1,3}[ .\-]?\(?\d{1,4}\)?(?:[ .\-]?\d{2,4}){2,4}`)
 	hiddenIBANRe  = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,4})?\b`)
@@ -191,6 +192,12 @@ func dataKinds(columns, values []string, rows int) []string {
 			if re.MatchString(v) {
 				found[dataCredentials] = true
 			}
+		}
+	}
+	// A list of countries has a full name too.
+	for _, c := range columns {
+		if countryListRe.MatchString(c) {
+			delete(found, dataPeople)
 		}
 	}
 	// The column title alone is not enough for these two, the values are easy
